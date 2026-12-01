@@ -105,9 +105,12 @@ export function readBlkx(xml) {
     if (!dataMatch) continue
 
     const raw = Buffer.from(dataMatch[1].replace(/\s+/g, ''), 'base64')
-    must(raw.subarray(0, 4).toString('ascii') === 'blkx', 'blkx 块魔数错误')
+    must(raw.subarray(0, 4).toString('ascii') === 'mish', 'blkx 块魔数错误')
 
     const sectorCount = Number(raw.readBigUInt64BE(16))
+    const checksumType = raw.readUInt32BE(68)
+    const checksumSize = raw.readUInt32BE(72)
+    const checksum = raw.readUInt32BE(76)
     const chunkCount = raw.readUInt32BE(200)
     must(204 + chunkCount * 40 <= raw.length, 'blkx chunk 表越界，镜像已损坏')
 
@@ -122,7 +125,7 @@ export function readBlkx(xml) {
         compressedLength: Number(raw.readBigUInt64BE(at + 32)),
       })
     }
-    blocks.push({ name: nameMatch ? nameMatch[1] : '', sectorCount, runs })
+    blocks.push({ name: nameMatch ? nameMatch[1] : '', sectorCount, checksumType, checksumSize, checksum, runs })
   }
   must(blocks.length > 0, 'XML plist 中没有任何 blkx 块，镜像结构不完整')
   return blocks
@@ -178,28 +181,6 @@ export function inspectDmg(path) {
   }
   results.push(pass('数据叉边界', `偏移 ${koly.dataForkOffset}，长度 ${human(koly.dataForkLength)}`))
 
-  // 校验和：UDIF 有「数据叉校验和」与「主校验和」两个字段，hdiutil 用前者。
-  // 只要有一个 CRC32 字段能对上就算通过，避免因版本差异误判。
-  const computed = crc32(buffer.subarray(koly.dataForkOffset, dataEnd)) >>> 0
-  const candidates = [
-    { label: '数据叉校验和', type: koly.dataChecksumType, size: koly.dataChecksumSize, value: koly.dataChecksum },
-    { label: '主校验和', type: koly.masterChecksumType, size: koly.masterChecksumSize, value: koly.masterChecksum },
-  ].filter((item) => item.type === 2 && item.size === 32)
-
-  if (candidates.length === 0) {
-    results.push(warn('校验和', '镜像未写入 CRC32 校验和，无法在本机校验完整性（Mac 上 hdiutil verify 仍会检查）'))
-  } else if (candidates.some((item) => (item.value >>> 0) === computed)) {
-    const matched = candidates.find((item) => (item.value >>> 0) === computed)
-    results.push(pass('校验和（CRC32）', `${matched.label} ${hex32(computed)} 与数据叉一致`))
-  } else {
-    results.push(
-      bad(
-        '校验和（CRC32）',
-        `数据叉实际 ${hex32(computed)}，镜像记录 ${candidates.map((item) => `${item.label}=${hex32(item.value)}`).join(' / ')}；文件已损坏或被改动`,
-      ),
-    )
-  }
-
   // XML plist 与分区表
   let blocks = []
   try {
@@ -221,6 +202,40 @@ export function inspectDmg(path) {
   } catch (error) {
     results.push(bad('blkx 分区表', error.message))
     return results
+  }
+
+  // 数据叉 CRC 覆盖压缩数据；主 CRC 则覆盖各 blkx 表中的 CRC 值。
+  const checksumFailures = []
+  const checksumPasses = []
+  const dataForkCrc = crc32(buffer.subarray(koly.dataForkOffset, dataEnd)) >>> 0
+  if (koly.dataChecksumType === 2 && koly.dataChecksumSize === 32) {
+    if (koly.dataChecksum === dataForkCrc) {
+      checksumPasses.push(`数据叉 ${hex32(dataForkCrc)}`)
+    } else {
+      checksumFailures.push(`数据叉实际 ${hex32(dataForkCrc)}，记录 ${hex32(koly.dataChecksum)}`)
+    }
+  }
+
+  if (koly.masterChecksumType === 2 && koly.masterChecksumSize === 32) {
+    const blockChecksums = blocks.filter((block) => block.checksumType === 2 && block.checksumSize === 32)
+    if (blockChecksums.length > 0) {
+      const checksumBytes = Buffer.alloc(blockChecksums.length * 4)
+      blockChecksums.forEach((block, index) => checksumBytes.writeUInt32BE(block.checksum, index * 4))
+      const masterCrc = crc32(checksumBytes) >>> 0
+      if (masterCrc === koly.masterChecksum) {
+        checksumPasses.push(`主校验和 ${hex32(masterCrc)}`)
+      } else {
+        checksumFailures.push(`主校验和实际 ${hex32(masterCrc)}，记录 ${hex32(koly.masterChecksum)}`)
+      }
+    }
+  }
+
+  if (checksumFailures.length > 0) {
+    results.push(bad('校验和（CRC32）', `${checksumFailures.join(' / ')}；文件已损坏或被改动`))
+  } else if (checksumPasses.length > 0) {
+    results.push(pass('校验和（CRC32）', checksumPasses.join('；')))
+  } else {
+    results.push(warn('校验和', '镜像未写入可识别的 CRC32 校验和，无法在本机校验完整性（Mac 上 hdiutil verify 仍会检查）'))
   }
 
   // 卷头：HFS+ 卷头在卷内偏移 1024；逐个分区找
