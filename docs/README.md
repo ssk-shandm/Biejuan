@@ -17,6 +17,7 @@
 | v0.2 改了什么 | [v0.2.0 发行说明](RELEASE_NOTES_v0.2.0.md) |
 | 升级会不会丢错题本 | [数据保护与备份说明](DATA_SAFETY_V02.md) |
 | 如何构建 Windows / Android | [打包与更新指南](TAURI_GUIDE.md) |
+| 如何构建 macOS（.app / .dmg） | [macOS 打包与验收指南](MACOS_BUILD.md) |
 | 下一步做什么 | [0.2 → 1.0 产品路线](ROADMAP_0.2_TO_1.0.md) |
 | 题库 JSON 怎么写 | [题库规范](../public/config/question-schema.md) |
 | AI 配置和文档转换 | [AI 文档转换计划](AI_DOCUMENT_CONVERSION_PLAN.md) |
@@ -44,6 +45,8 @@
 ## 平台与发布
 
 - [Windows / Android 打包与更新指南](TAURI_GUIDE.md)
+- [macOS 打包与验收指南](MACOS_BUILD.md)（GitHub Actions 出包，ad-hoc 签名）
+- [AI 更新记录](AI_CHANGELOG.md)
 - [发布说明模板：更新摘要、详细更新、安装与注意事项](RELEASE_TEMPLATE.md)
 - [Android 移动端重构设计与阶段记录](ANDROID_MOBILE_REFACTOR_DESIGN.md)（历史设计与实施记录）
 - [v0.1 收尾记录与 v0.2 交接](V0.1_CLOSEOUT.md)（历史归档）

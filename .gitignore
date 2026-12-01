@@ -106,5 +106,13 @@ src-tauri/target/**
 
 # Local ad-hoc browser test scripts
 test-reset*.mjs
+
+# macOS 构建产物与验收报告（由 scripts/macos-acceptance.sh 生成）
+*.app/
+*.dmg.sha256
+macos-acceptance-report.md
+macos-screenshots/
+.DS_Store
+
 # pnpm 锁文件（项目使用 npm，pnpm-lock.yaml 只由本地工具生成，不入库）
 pnpm-lock.yaml

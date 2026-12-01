@@ -13,12 +13,16 @@
         <p v-if="isDownloading && downloadProgress" class="download-progress" aria-live="polite">
           {{ downloadProgress }}
         </p>
-        <p v-if="!isDownloading" class="download-hint">
+        <p v-if="!isDownloading && canAutoInstall" class="download-hint">
           已自动使用国内加速下载，无需代理；若加速不可用会自动改用 GitHub 官方地址。
+        </p>
+        <p v-else-if="!isDownloading" class="download-hint">
+          macOS 版请在 Release 页面下载 <code>.dmg</code>，打开后把「别卷」拖进「应用程序」即可升级，题库与错题本会保留。
         </p>
         <p v-if="downloadError" class="download-error">{{ downloadError }}</p>
         <div class="dialog-actions">
           <button
+            v-if="canAutoInstall"
             class="primary-btn"
             type="button"
             :disabled="isDownloading || !updateInfo.installerUrl || !updateInfo.installerName"
@@ -27,7 +31,13 @@
           >
             {{ isDownloading ? '下载中…' : '下载并安装' }}
           </button>
-          <button class="secondary-btn" type="button" @click="openGitHubDownload">前往 GitHub 下载</button>
+          <button
+            :class="canAutoInstall ? 'secondary-btn' : 'primary-btn'"
+            type="button"
+            @click="openGitHubDownload"
+          >
+            {{ canAutoInstall ? '前往 GitHub 下载' : '前往 Release 下载 .dmg' }}
+          </button>
           <button class="secondary-btn" type="button" @click="clearUpdate">稍后再说</button>
         </div>
       </div>
@@ -46,6 +56,7 @@ const {
   isDownloading,
   downloadProgress,
   updateError,
+  canAutoInstall,
   downloadAndInstall,
   clearUpdate,
 } = useVersion()

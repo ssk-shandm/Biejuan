@@ -10,7 +10,7 @@ const source = readFileSync(new URL('../src/composables/useLlmSettings.ts', impo
 const compiled = ts.transpileModule(source.replaceAll('import.meta.env.DEV', 'false'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
-const defaults = JSON.parse(readFileSync(new URL('../config/llm-config.json', import.meta.url), 'utf8'))
+const defaults = JSON.parse(readFileSync(new URL('../public/config/examples/llm-user-config.example.json', import.meta.url), 'utf8'))
 const SESSION_KEY = 'exam.llm-converter.api-key'
 const CONFIG_KEY = 'exam.llm-converter.config'
 

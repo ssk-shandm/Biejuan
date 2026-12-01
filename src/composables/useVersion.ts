@@ -15,6 +15,16 @@ function isDesktopRuntime() {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 }
 
+/**
+ * macOS 上没有 NSIS 安装包，自动更新只能降级为「打开 Release 页手动下载 .dmg」。
+ * 这个判断放在模块级只算一次，避免每次渲染都读 UA。
+ */
+function isMacDesktop() {
+  if (typeof navigator === 'undefined') return false
+  const agent = navigator.userAgent.toLowerCase()
+  return agent.includes('macintosh') || agent.includes('mac os')
+}
+
 type ReleaseAsset = {
   name?: unknown
   browser_download_url?: unknown
@@ -26,6 +36,8 @@ const isDownloading = ref(false)
 const downloadProgress = ref('')
 const updateInfo = ref<RemoteVersion | null>(null)
 const updateError = ref('')
+// Windows 安装版支持下载后静默安装；macOS 只能引导用户去 Release 手动下 .dmg
+const canAutoInstall = ref(!isMacDesktop())
 let versionPromise: Promise<void> | null = null
 let updatePromise: Promise<void> | null = null
 
@@ -82,12 +94,12 @@ export function useVersion() {
         if (!remoteVersion) throw new Error('Latest Release has no version tag')
 
         if (compareVersions(remoteVersion, version.value) > 0) {
-          const installer = Array.isArray(data.assets)
-            ? data.assets.find((asset: ReleaseAsset) => {
-              const name = String(asset.name ?? '').toLowerCase()
-              return name.endsWith('-setup.exe')
-            })
-            : undefined
+          const assets: ReleaseAsset[] = Array.isArray(data.assets) ? data.assets : []
+          // Windows 安装版走 NSIS；macOS 走 .dmg，两者不能混用
+          const installer = assets.find((asset: ReleaseAsset) => {
+            const name = String(asset.name ?? '').toLowerCase()
+            return canAutoInstall.value ? name.endsWith('-setup.exe') : name.endsWith('.dmg')
+          })
           updateInfo.value = {
             version: remoteVersion,
             downloadUrl: data.html_url ?? RELEASES_URL,
@@ -113,7 +125,12 @@ export function useVersion() {
 
   async function downloadAndInstall() {
     const info = updateInfo.value
-    if (!info?.installerUrl || !info.installerName) {
+    if (!info) throw new Error('没有待安装的更新')
+    if (!canAutoInstall.value) {
+      // macOS：不做静默安装，交给 UpdateDialog 引导用户去 Release 下载 .dmg
+      throw new Error('macOS 版请前往 GitHub Release 下载 .dmg 手动安装')
+    }
+    if (!info.installerUrl || !info.installerName) {
       throw new Error('This Release has no automatically installable Windows package')
     }
     if (isDownloading.value) return
@@ -215,6 +232,7 @@ export function useVersion() {
     downloadProgress,
     updateInfo,
     updateError,
+    canAutoInstall,
     checkUpdate,
     downloadAndInstall,
     clearUpdate,

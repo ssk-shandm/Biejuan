@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "targets": ["app"],
+    "category": "Education",
+    "shortDescription": "刷题与错题复习",
+    "longDescription": "别卷是一款面向刷题与错题复习的桌面应用，支持题库导入、文档转题库与错题本。",
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "hardenedRuntime": false
+    }
+  }
+}

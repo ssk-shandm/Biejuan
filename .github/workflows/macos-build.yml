@@ -1,0 +1,191 @@
+name: macOS Build
+
+# 在 GitHub 托管的 macOS runner 上产出 .app / .dmg，并在打包后自动验收。
+#
+# 触发方式：
+#   - 手动：Actions → macOS Build → Run workflow
+#   - 打标签：git tag v0.2.6 && git push origin v0.2.6（额外把 dmg 挂到 Release）
+#
+# 产物：
+#   - 别卷_<版本>_universal.dmg（Intel + Apple Silicon 通用）
+#   - macos-acceptance-report.md（逐项验收结果）
+#   - 别卷-macos-app.zip（.app 压缩包，供不上 dmg 的场景直接分发）
+#   - home.png / document-conversion.png（手动验收时按图形环境采集）
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: '构建架构'
+        type: choice
+        default: universal-apple-darwin
+        options:
+          - universal-apple-darwin
+          - aarch64-apple-darwin
+          - x86_64-apple-darwin
+      skip_verify:
+        description: '跳过 npm run verify（仅排查构建问题时使用）'
+        type: boolean
+        default: false
+      capture_gui:
+        description: '尝试截取实际 .app 的首页与文档转换窗口'
+        type: boolean
+        default: true
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # 关闭增量编译，避免 universal 构建复用另一架构的产物
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  build:
+    name: Build ${{ github.event.inputs.target || 'universal-apple-darwin' }}
+    # macos-15 是 Apple Silicon；universal 仍包含 x86_64。
+    runs-on: macos-15
+    timeout-minutes: 90
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 准备 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 准备 Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: 缓存 Rust 编译产物
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          # universal 与单架构产物分开缓存，避免架构混用
+          key: ${{ github.event.inputs.target || 'universal-apple-darwin' }}
+
+      - name: 安装前端依赖
+        run: npm ci
+
+      - name: 静态预检（配置、图标、cfg 隔离）
+        run: npm run check:macos
+
+      - name: 前端校验（类型、lint、单元测试）
+        if: ${{ github.event.inputs.skip_verify != 'true' }}
+        run: npm run verify
+
+      - name: Rust 测试（顺带验证 macOS 分支能编译）
+        if: ${{ github.event.inputs.skip_verify != 'true' }}
+        run: npm run test:rust
+
+      - name: 构建 .app
+        env:
+          TARGET_TRIPLE: ${{ github.event.inputs.target || 'universal-apple-darwin' }}
+        run: npm run tauri:build:mac
+
+      - name: 生成 .dmg（ad-hoc 签名后打包）
+        env:
+          TARGET_TRIPLE: ${{ github.event.inputs.target || 'universal-apple-darwin' }}
+          # 配置了 Developer ID 就正式签名；未配置时为 ad-hoc
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: npm run bundle:dmg:mac
+
+      - name: 验收 .app / .dmg
+        env:
+          TARGET_TRIPLE: ${{ github.event.inputs.target || 'universal-apple-darwin' }}
+          CAPTURE_MACOS_GUI: ${{ github.event_name == 'workflow_dispatch' && inputs.capture_gui && '1' || '0' }}
+        run: npm run verify:macos
+
+      - name: 收集产物
+        id: collect
+        env:
+          TARGET_TRIPLE: ${{ github.event.inputs.target || 'universal-apple-darwin' }}
+        run: |
+          set -euo pipefail
+          BUNDLE="src-tauri/target/${TARGET_TRIPLE}/release/bundle"
+          DMG="$(find "$BUNDLE/dmg" -maxdepth 1 -name '*.dmg' | head -n 1)"
+          APP="$(find "$BUNDLE/macos" -maxdepth 1 -name '*.app' | head -n 1)"
+          echo "dmg=$DMG" >> "$GITHUB_OUTPUT"
+          echo "app=$APP" >> "$GITHUB_OUTPUT"
+          echo "dmg_name=$(basename "$DMG")" >> "$GITHUB_OUTPUT"
+          # 用 ditto 保留签名与扩展属性；zip -r 会破坏 .app 的签名结构
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$(dirname "$DMG")/别卷-macos-app.zip"
+
+      - name: 用 Windows 侧同一套检查器复验产物
+        env:
+          TARGET_TRIPLE: ${{ github.event.inputs.target || 'universal-apple-darwin' }}
+        run: |
+          # 用户下载后会用 npm run inspect:macos 自检；这里先在 CI 对真实产物跑一遍，
+          # 保证检查器不是只在构造的测试夹具上能通过。放在「收集产物」之后，
+          # 才能同时检查 dmg 与 ditto 出来的 .app.zip。
+          npm run inspect:macos -- "src-tauri/target/${TARGET_TRIPLE}/release/bundle/dmg"
+
+      - name: 上传安装包、截图与验收报告
+        uses: actions/upload-artifact@v4
+        with:
+          name: biejuan-macos-${{ github.event.inputs.target || 'universal' }}
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            ${{ steps.collect.outputs.dmg }}
+            ${{ steps.collect.outputs.dmg }}.sha256
+            macos-acceptance-report.md
+            src-tauri/target/*/release/bundle/dmg/别卷-macos-app.zip
+            macos-screenshots/home.png
+            macos-screenshots/document-conversion.png
+
+      - name: 构建失败时也保留日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: biejuan-macos-failure-logs
+          retention-days: 7
+          if-no-files-found: ignore
+          # upload-artifact 只能读取工作区内的文件；启动日志 /tmp/biejuan-launch.log
+          # 由验收脚本打印到 stdout，已随 job 日志一起保存
+          path: |
+            macos-acceptance-report.md
+            macos-screenshots/home.png
+            macos-screenshots/document-conversion.png
+
+      - name: 发布到 Release（仅标签触发）
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ steps.collect.outputs.dmg }}
+            ${{ steps.collect.outputs.dmg }}.sha256
+            macos-acceptance-report.md
+          fail_on_unmatched_files: true
+          # 追加而不是覆盖，保留手写的发行说明
+          append_body: true
+          body: |
+            ## macOS 安装包
+
+            - `${{ steps.collect.outputs.dmg_name }}`：通用二进制（Apple Silicon + Intel），macOS 11.0 及以上。
+
+            ### 首次打开被系统拦截怎么办
+
+            本构建未做 Apple 公证，macOS 会提示「无法验证开发者」或「已损坏」。任选其一：
+
+            1. 在「访达」里右键点击 `别卷.app` → **打开** → 再次确认「打开」；
+            2. 或执行一次：
+               ```bash
+               xattr -dr com.apple.quarantine /Applications/别卷.app
+               ```
+
+            > 校验下载完整性：`shasum -a 256 -c ${{ steps.collect.outputs.dmg_name }}.sha256`
+
+            逐项验收结果见附件 `macos-acceptance-report.md`。
