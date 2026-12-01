@@ -19,16 +19,18 @@ import {
 
 const SECTOR = 512
 
-function blkxBuffer({ sectorCount, chunks }) {
+function blkxBuffer({ sectorCount, chunks, checksum }) {
   const header = Buffer.alloc(204)
-  header.write('blkx', 0, 'ascii')
+  header.write('mish', 0, 'ascii')
   header.writeUInt32BE(1, 4)
   header.writeBigUInt64BE(0n, 8)
   header.writeBigUInt64BE(BigInt(sectorCount), 16)
   header.writeBigUInt64BE(0n, 24)
   header.writeBigUInt64BE(BigInt(sectorCount * SECTOR), 32)
   header.writeUInt32BE(0, 40)
-  // 68..204 是 136 字节的 checksum 结构，留 0 即可
+  header.writeUInt32BE(2, 68)
+  header.writeUInt32BE(32, 72)
+  header.writeUInt32BE(checksum, 76)
   header.writeUInt32BE(chunks.length, 200)
 
   const table = Buffer.alloc(chunks.length * 40)
@@ -46,7 +48,13 @@ function blkxBuffer({ sectorCount, chunks }) {
 }
 
 /** 组装一个结构完整（且 CRC 正确）的 UDIF 镜像。 */
-function buildDmg({ volumeSignature = 'H+', corruptChecksum = false, compression = 'zlib' } = {}) {
+function buildDmg({
+  volumeSignature = 'H+',
+  corruptChecksum = false,
+  corruptDataForkChecksum = false,
+  dataForkChecksum = false,
+  compression = 'zlib',
+} = {}) {
   // 卷数据：8 个扇区，HFS+ 卷头签名固定在偏移 1024
   const volume = Buffer.alloc(8 * SECTOR)
   volume.write(volumeSignature, 1024, 'ascii')
@@ -54,8 +62,10 @@ function buildDmg({ volumeSignature = 'H+', corruptChecksum = false, compression
   const payload = compression === 'zlib' ? deflateSync(volume) : volume
   const chunkType = compression === 'zlib' ? 0x80000005 : 0x00000001
 
+  const blockChecksum = crc32(volume) >>> 0
   const blkx = blkxBuffer({
     sectorCount: 8,
+    checksum: blockChecksum,
     chunks: [{ type: chunkType, sectorNumber: 0, sectorCount: 8, compressedOffset: 0, compressedLength: payload.length }],
   })
 
@@ -74,7 +84,13 @@ function buildDmg({ volumeSignature = 'H+', corruptChecksum = false, compression
   const xmlOffset = dataForkLength
   const xmlLength = xmlBuffer.length
 
-  const checksum = corruptChecksum ? 0xdeadbeef : crc32(payload) >>> 0
+  const masterChecksum = corruptChecksum ? 0xdeadbeef : crc32(Buffer.from([
+    (blockChecksum >>> 24) & 0xff,
+    (blockChecksum >>> 16) & 0xff,
+    (blockChecksum >>> 8) & 0xff,
+    blockChecksum & 0xff,
+  ])) >>> 0
+  const forkChecksum = corruptDataForkChecksum ? 0xdeadbeef : crc32(payload) >>> 0
 
   const koly = Buffer.alloc(512)
   koly.write('koly', 0, 'ascii')
@@ -84,16 +100,18 @@ function buildDmg({ volumeSignature = 'H+', corruptChecksum = false, compression
   koly.writeBigUInt64BE(0n, 16)
   koly.writeBigUInt64BE(BigInt(dataForkOffset), 24)
   koly.writeBigUInt64BE(BigInt(dataForkLength), 32)
-  // dataChecksum @80：type=2(CRC32) size=32
-  koly.writeUInt32BE(2, 80)
-  koly.writeUInt32BE(32, 84)
-  koly.writeUInt32BE(checksum, 88)
+  // 数据叉校验和在 hdiutil 镜像中可选。
+  if (dataForkChecksum) {
+    koly.writeUInt32BE(2, 80)
+    koly.writeUInt32BE(32, 84)
+    koly.writeUInt32BE(forkChecksum, 88)
+  }
   koly.writeBigUInt64BE(BigInt(xmlOffset), 216)
   koly.writeBigUInt64BE(BigInt(xmlLength), 224)
   koly.writeBigUInt64BE(0n, 232) // reserved1[0]
   koly.writeUInt32BE(2, 352)
   koly.writeUInt32BE(32, 356)
-  koly.writeUInt32BE(checksum, 360)
+  koly.writeUInt32BE(masterChecksum, 360)
   koly.writeUInt32BE(1, 488)
   koly.writeBigUInt64BE(8n, 492)
 
@@ -304,6 +322,17 @@ test('校验和被改动的 dmg 被拦下', () => {
     writeFileSync(path, buildDmg({ corruptChecksum: true }))
     const map = statuses(inspectFile(path))
     assert.equal(map['校验和（CRC32）'], 'FAIL')
+  })
+})
+
+test('数据叉 CRC32 单独存在时也能校验', () => {
+  withTempDir((dir) => {
+    const path = join(dir, 'data-fork-checksum.dmg')
+    writeFileSync(path, buildDmg({ dataForkChecksum: true }))
+    assert.equal(statuses(inspectFile(path))['校验和（CRC32）'], 'PASS')
+
+    writeFileSync(path, buildDmg({ dataForkChecksum: true, corruptDataForkChecksum: true }))
+    assert.equal(statuses(inspectFile(path))['校验和（CRC32）'], 'FAIL')
   })
 })
 
