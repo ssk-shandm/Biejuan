@@ -114,13 +114,14 @@ function parseStreamLine(line: string): StreamPart {
  * 负责流式读取、空闲超时、可重试错误的退避重试、JSON 模式降级和日志脱敏；
  * 不关心 Prompt 内容，也不依赖 Vue。
  */
-export function createLlmClient(connection: LlmConnection, log: LlmLogger) {
+export function createLlmClient(connection: LlmConnection, log: LlmLogger, onHttpError?: (status: number) => void) {
   const endpoint = buildChatCompletionsEndpoint(connection.baseUrl)
   const safeEndpoint = endpoint.replace(/([?&](?:api[-_]?key|token)=)[^&]+/gi, '$1[REDACTED]')
   let jsonModeSupported = true
   let thinkingSwitchSupported = true
 
   async function requestOnce(messages: ChatMessage[], { stream, jsonMode, disableThinking }: RequestFlags, outerSignal?: AbortSignal): Promise<ChatResult> {
+    outerSignal?.throwIfAborted()
     const controller = new AbortController()
     const abortFromOuter = () => controller.abort()
     outerSignal?.addEventListener('abort', abortFromOuter, { once: true })
@@ -151,8 +152,10 @@ export function createLlmClient(connection: LlmConnection, log: LlmLogger) {
         },
         body: JSON.stringify(body),
         signal: controller.signal,
+        ...(onHttpError ? { redirect: 'error' as const } : {}),
       })
       if (!response.ok) {
+        onHttpError?.(response.status)
         const raw = await response.text()
         let message = raw
         try { message = (JSON.parse(raw) as { error?: { message?: string } }).error?.message ?? raw } catch { /* 保留原始响应 */ }

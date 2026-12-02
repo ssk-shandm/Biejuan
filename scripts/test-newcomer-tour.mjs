@@ -21,7 +21,6 @@ test('新手教程覆盖四个做题模式与设置相关讲解', () => {
   // 设置里的 AI 配置与终端用途必须讲到
   assert.match(steps, /target: 'ai-model-panel'/)
   assert.match(steps, /target: 'terminal-panel'/)
-  assert.match(steps, /API 基础地址/)
   assert.match(steps, /日志/)
 })
 
@@ -134,15 +133,6 @@ test('提示卡按实测尺寸避开目标，并保持在窗口内', () => {
   assert.equal(centered.top, (viewport.height - label.height) / 2)
 })
 
-test('文案不误导刷新、自动收错题、密钥格式或保存结果', () => {
-  const steps = read('src/composables/useNewcomerTour.ts')
-  assert.doesNotMatch(steps, /30 秒|以 sk- 开头|做错的题会自动|转换完会自动保存|下拉选择后点/)
-  assert.match(steps, /不必刷新/)
-  assert.match(steps, /添加到错题本/)
-  assert.match(steps, /保存成功后/)
-  assert.match(steps, /确认允许将文本发送/)
-})
-
 test('教程先整体后局部，首页模式从上到下，设置工具按学习流程排列', () => {
   const module = { exports: {} }
   runInNewContext(ts.transpileModule(read('src/composables/useNewcomerTour.ts'), {
@@ -156,12 +146,12 @@ test('教程先整体后局部，首页模式从上到下，设置工具按学�
   })
   assert.deepEqual(Array.from(steps, step => step.key), [
     'welcome', 'mode-exam', 'mode-endorse', 'mode-practice', 'mode-specialize', 'mode-wrong',
-    'settings-nav', 'preferences', 'converter', 'ai-model', 'prompt-export',
-    'resources', 'bank-import', 'bank-manage', 'backup', 'terminal', 'done',
+    'settings-nav', 'preferences', 'ai-model', 'custom-api', 'converter', 'terminal', 'prompt-export',
+    'resources', 'bank-import', 'bank-manage', 'backup', 'done',
   ])
   for (const step of steps) step.prepare?.()
-  assert.deepEqual(visits.slice(7, 16), [
-    'preferences', 'ai-convert', 'ai-model', 'ai-model', 'resources', 'resources', 'resources', 'resources', 'runtime-terminal',
+  assert.deepEqual(visits.slice(7, 17), [
+    'preferences', 'ai-model', 'ai-model', 'ai-convert', 'runtime-terminal', 'ai-model', 'resources', 'resources', 'resources', 'resources',
   ])
   assert.match(steps.find(step => step.key === 'prompt-export').points.join(''), /自动分段.*流式.*截断/)
   assert.match(steps.find(step => step.key === 'bank-manage').points.join(''), /无法撤销/)

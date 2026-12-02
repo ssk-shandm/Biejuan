@@ -98,6 +98,7 @@ import { useTourState } from './composables/useTourState'
 import { buildTourSteps } from './composables/useNewcomerTour'
 import { usePlatform } from './composables/usePlatform'
 import { DEFAULT_LLM_BASE_URL, useLlmSettings } from './composables/useLlmSettings'
+import { prefetchNativeSiliconFlowPrice } from './services/siliconFlow'
 
 const { checkUpdate } = useVersion()
 const { autoCheckUpdates } = useUpdatePreferences()
@@ -171,6 +172,7 @@ function finishTour() {
 // 安装版首次启动自动播放；Web 版不打扰，用户可手动到设置里看
 onMounted(async () => {
   await loadLlmProviderSettings().catch(() => { /* 读取失败按未配置处理 */ })
+  if (llmProvider.preset === 'siliconflow-guided') void prefetchNativeSiliconFlowPrice(llmProvider.model)
   if (tourDone.value || !isDesktopTauri.value) return
   // 等首页渲染完成再开始，否则锚点还查不到
   setTimeout(() => { void startTour() }, 600)

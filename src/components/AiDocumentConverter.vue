@@ -12,6 +12,7 @@
         <h3>文档转换</h3>
         <p>提取 Word、PPT、PDF、Excel 和文本资料后，由 AI 分析文档结构、识别题目与答案区，再经 Schema 校验与自动修复生成题库 JSON。</p>
       </div>
+      <button v-if="!modelConfigured" class="secondary-action" type="button" @click="emit('configure')">去配置 AI</button>
     </div>
 
     <div class="format-strip" aria-label="支持的文档格式">
@@ -49,6 +50,10 @@
         </div>
       </div>
       <label class="privacy-check"><input v-model="allowRemoteProcessing" type="checkbox" :disabled="isConverting" /><span>我确认可以将提取后的文本发送到已配置的第三方模型服务。</span></label>
+      <div v-if="provider.preset" class="guided-pricing">
+        <button class='secondary-action' type='button' :disabled='isConverting' @click='openPricing'>查看所选模型的官网价格</button>
+        <p class='format-note'>开始转换前，应用会自动从官网核实所选模型的输入和输出均免费。查不到价格或模型已收费时，不会发送文档，也不会自动切换模型。</p>
+      </div>
       <div class="convert-actions">
         <div class="inline-actions">
           <button class="primary-action" type="button" :disabled="isConverting || isExtracting || frameworkStatus!=='ready'" @click="convertDocument">{{ isConverting ? '正在转换…' : '开始转换为题库 JSON' }}</button>
@@ -72,6 +77,9 @@ import { convertDocumentToQuestionBank, type ValidationResult } from '../service
 import { savePublicBank } from '../services/publicBankWriter'
 import { normalizeQuestionBank } from '../utils/questionSchema'
 import { usePlatform } from '../composables/usePlatform'
+import { SILICONFLOW_BASE_URL, siliconFlowRejection, verifySiliconFlowModel } from '../services/siliconFlow'
+import { siliconFlowModelPage } from '../config/siliconFlowPricing'
+import { openExternalUrl } from '../utils/openExternal'
 
 const emit = defineEmits<{ configure: []; started: [] }>()
 type SourceFileState = { id:string; name:string; status:'extracting'|'ready'|'error'; message:string }
@@ -239,23 +247,44 @@ function formatBytes(bytes:number){if(bytes<1024)return`${bytes} B`;if(bytes<104
 
 function safeImageDirectoryName(value:string){return (value||'question-bank').replace(/[\\/:*?"<>|]+/g,'-').replace(/\s+/g,'-').replace(/-+/g,'-').replace(/^-|-$/g,'').slice(0,80)||'question-bank'}
 function imagePathFor(imageId:string,name:string){const asset=imageAssets.value.find(item=>item.id===imageId);return `/images/${safeImageDirectoryName(name)}/${asset?.fileName??imageId}`}
+async function openPricing() {
+  const url = siliconFlowModelPage(provider.model)
+  try { await openExternalUrl(url) } catch { showGlobalToast(`请在浏览器访问 ${url}`, 'error', 8000) }
+}
+
 function validateBeforeConvert(){if(frameworkStatus.value!=='ready'||!loadedFramework.value)return'内置转换 Prompt 或题库 Schema 尚未就绪。';if(!sourceText.value.trim())return'请先选择并成功提取至少一个文档。';if(!modelConfigured.value)return'请先在“AI 模型配置”中填写并保存模型连接。';if(!allowRemoteProcessing.value)return'请确认允许将文档文本发送到第三方模型服务。';return''}
 
 async function convertDocument(){
-  emit('started')
+  if (isConverting.value || isExtracting.value) return
   const validationError=validateBeforeConvert();if(validationError){addTerminalLine('error',validationError);showGlobalToast(validationError,'error',8000);return}
   isConverting.value=true;outputText.value=''
   abortController=new AbortController()
+  const controller=abortController
+  const guided=provider.preset === 'siliconflow-guided'
   const connection={baseUrl:provider.baseUrl,model:provider.model,apiKey:provider.apiKey,temperature:Number(provider.temperature),maxOutputTokens:Number(provider.maxOutputTokens),timeoutMs:Number(provider.timeoutMs)}
+  let blockedReason = ''
+  emit('started')
   try{
-    const client=createLlmClient(connection,addTerminalLine)
-    addTerminalLine('command',`convert --model "${provider.model}" --source "${sourceName.value}"`);addTerminalLine('info',`接口：${client.endpoint}`)
+    if (guided) {
+      if (connection.baseUrl !== SILICONFLOW_BASE_URL) throw new Error('硅基流动快捷接入只允许官方中国站 API 地址，请重新连接。')
+      addTerminalLine('info', '正在检查硅基流动模型可用性和官网价格…')
+      await verifySiliconFlowModel(connection.apiKey, connection.model, controller.signal)
+    }
+    const client=createLlmClient(connection,addTerminalLine,guided ? (status) => {
+      const reason = siliconFlowRejection(status, connection.model)
+      if (reason && !blockedReason) {
+        blockedReason = reason
+        controller.abort()
+      }
+    } : undefined)
+    addTerminalLine('command',`convert --model "${connection.model}" --source "${sourceName.value}"`);addTerminalLine('info',`接口：${client.endpoint}`)
     const result=await convertDocumentToQuestionBank({
       client,framework:loadedFramework.value!,validate:validateQuestionBank,log:addTerminalLine,
       sourceName:sourceName.value||'手动粘贴内容',sourceText:sourceText.value,bankName:bankName.value,
       startNumber:Math.max(1,Number(startNumber.value)||1),maxOutputTokens:connection.maxOutputTokens,
-      resolveImagePath:imagePathFor,signal:abortController.signal,
+      resolveImagePath:imagePathFor,signal:controller.signal,
     })
+    if (blockedReason || controller.signal.aborted) throw new Error(blockedReason || '转换已取消。')
     outputBankName.value=result.bankName
     outputText.value=JSON.stringify(result.questions,null,2)
     const {stats}=result,notes=[`${stats.answered}/${stats.questions} 道题带答案`]
@@ -268,9 +297,10 @@ async function convertDocument(){
     addTerminalLine('success',`已保存题库「${outputBankName.value}」到本机题库，返回主页即可选择。`)
     showGlobalToast(`题库转换完成，共输出 ${result.questions.length} 道题。`,'success')
   }catch(error){
-    if(abortController?.signal.aborted){addTerminalLine('warning','转换已取消。');return}
-    addTerminalError('Conversion failed',error,'Model: '+(provider.model||'not configured')+'\nEndpoint: '+(provider.baseUrl?buildChatCompletionsEndpoint(provider.baseUrl):'not configured'))
-    showGlobalToast('题库转换失败，请查看终端日志中的详细错误。','error',8000)
+    if (!blockedReason && controller.signal.aborted){addTerminalLine('warning','转换已取消。');return}
+    const failure = blockedReason ? new Error(blockedReason) : error
+    addTerminalError('Conversion failed',failure,'Model: '+(connection.model||'not configured')+'\nEndpoint: '+(connection.baseUrl?buildChatCompletionsEndpoint(connection.baseUrl):'not configured'))
+    showGlobalToast(guided ? errorMessage(failure, '硅基流动转换失败，请查看终端日志。') : '题库转换失败，请查看终端日志中的详细错误。','error',8000)
   }finally{isConverting.value=false;abortController=null}
 }
 function cancelConversion(){abortController?.abort()}
@@ -539,6 +569,8 @@ p {
   margin-top: 3px;
   accent-color: var(--color-accent);
 }
+
+.guided-pricing { margin-top: 12px; }
 
 .convert-actions {
   align-items: center;

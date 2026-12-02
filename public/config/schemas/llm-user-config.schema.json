@@ -28,6 +28,10 @@
         "model": {
           "type": "string"
         },
+        "preset": {
+          "const": "siliconflow-guided",
+          "description": "硅基流动中国站快捷向导；转换前自动复查所选模型的可用性及官网输入、输出价格。"
+        },
         "apiKey": {
           "type": "string",
           "description": "桌面端本地配置中的 API 密钥（明文）。不要在公开示例或仓库中填写真实密钥。"

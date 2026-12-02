@@ -4,9 +4,40 @@ import { writeFileSync, readFileSync, existsSync, mkdirSync, readdirSync, unlink
 import { join, extname } from 'node:path'
 
 import { defineConfig } from 'vite'
+import type { ViteDevServer } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import { publicBanksApi } from './scripts/public-banks-api'
+import { SILICONFLOW_PRICE_PAGES, siliconFlowModelPage } from './src/config/siliconFlowPricing'
+
+function siliconFlowPricingApi() {
+  return {
+    name: 'siliconflow-pricing-api',
+    configureServer(server: ViteDevServer) {
+      server.middlewares.use('/api/siliconflow-pricing', async (req, res) => {
+        const page = SILICONFLOW_PRICE_PAGES.find(({ route }) => req.url?.split('?')[0] === `/${route}`)
+        res.setHeader('Cache-Control', 'no-store')
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8')
+        res.setHeader('X-Content-Type-Options', 'nosniff')
+        if (!page || req.method !== 'GET') {
+          res.statusCode = page ? 405 : 404
+          res.end()
+          return
+        }
+        try {
+          const upstream = await fetch(siliconFlowModelPage(page.id), {
+            redirect: 'error', signal: AbortSignal.timeout(10000),
+          })
+          if (!upstream.ok) throw new Error(`HTTP ${upstream.status}`)
+          res.end(await upstream.text())
+        } catch {
+          res.statusCode = 502
+          res.end('无法读取硅基流动官网价格。')
+        }
+      })
+    },
+  }
+}
 
 /** Vite 鎻掍欢锛氫负姣忎釜閿欓鏈垱寤虹嫭绔嬬殑 JSON 鏂囦欢锛堝儚 public/subjects/ 涓€鏍凤級 */
 function wrongNotebooksApi() {
@@ -175,6 +206,7 @@ export default defineConfig(({ mode }) => ({
     wrongNotebooksApi(),
     llmConfigApi(),
     publicBanksApi(),
+    siliconFlowPricingApi(),
   ],
   build: {
     // Mermaid 鍜?PDF.js 閮芥槸鎸夐渶鍔犺浇鐨勭嫭绔?chunk锛涘畠浠殑瑙ｆ瀽鍣ㄨ秴杩?Vite 榛樿 500 KB锛?

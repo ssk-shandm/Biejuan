@@ -1,9 +1,12 @@
 import { reactive, ref } from 'vue'
 
+type ConnectionPreset = 'siliconflow-guided'
+
 export interface LlmProviderSettings {
   baseUrl: string
   model: string
   apiKey: string
+  preset?: ConnectionPreset
   temperature: number
   maxOutputTokens: number
   timeoutMs: number
@@ -24,6 +27,7 @@ export interface LlmRuntimeConfig {
     baseUrl: string
     model: string
     apiKey?: string
+    preset?: ConnectionPreset
   }
   request: {
     temperature: number
@@ -105,6 +109,9 @@ function normalizeConfig(value: unknown): LlmRuntimeConfig {
   if (providerInput?.apiKey !== undefined && typeof providerInput.apiKey !== 'string') {
     throw new Error('LLM config.provider.apiKey 必须是字符串。')
   }
+  if (providerInput?.preset !== undefined && providerInput.preset !== 'siliconflow-guided') {
+    throw new Error('LLM config.provider.preset 无法识别。')
+  }
   const temperature = Number(requestInput?.temperature)
   const maxOutputTokens = Number(requestInput?.maxOutputTokens)
   const timeoutMs = Number(requestInput?.timeoutMs)
@@ -126,6 +133,7 @@ function normalizeConfig(value: unknown): LlmRuntimeConfig {
     provider: {
       protocol: 'openai-compatible', baseUrl, model,
       ...(providerInput?.apiKey !== undefined ? { apiKey: String(providerInput.apiKey).trim() } : {}),
+      ...(providerInput?.preset === 'siliconflow-guided' ? { preset: providerInput.preset } : {}),
     },
     request: { temperature, maxOutputTokens, timeoutMs },
     ocr: {
@@ -152,6 +160,7 @@ function parseConfigText(text: string) {
 function applyConfig(config: LlmRuntimeConfig) {
   provider.baseUrl = config.provider.baseUrl
   provider.model = config.provider.model
+  provider.preset = config.provider.preset
   provider.apiKey = isTauriRuntime()
     ? config.provider.apiKey ?? sessionStorage.getItem(SESSION_KEY) ?? ''
     : sessionStorage.getItem(SESSION_KEY) ?? ''
@@ -163,11 +172,13 @@ function applyConfig(config: LlmRuntimeConfig) {
   configText.value = JSON.stringify(config, null, 2)
 }
 
-function captureConfig(): LlmRuntimeConfig {
+function captureConfig(connection: Pick<LlmProviderSettings, 'baseUrl' | 'model' | 'apiKey' | 'preset'> = provider): LlmRuntimeConfig {
   const current = configText.value ? parseConfigText(configText.value) : defaultConfig()
-  current.provider.baseUrl = provider.baseUrl.trim()
-  current.provider.model = provider.model.trim()
-  if (isTauriRuntime()) current.provider.apiKey = provider.apiKey.trim()
+  current.provider.baseUrl = connection.baseUrl.trim()
+  current.provider.model = connection.model.trim()
+  if (connection.preset) current.provider.preset = connection.preset
+  else delete current.provider.preset
+  if (isTauriRuntime()) current.provider.apiKey = connection.apiKey.trim()
   else delete current.provider.apiKey
   current.request = {
     temperature: Number(provider.temperature),
@@ -255,13 +266,14 @@ export async function loadLlmProviderSettings(force = false) {
   try { await loadPromise } finally { if (force) loadPromise = null }
 }
 
-export async function saveLlmProviderSettings() {
+export async function saveLlmProviderSettings(connection?: Pick<LlmProviderSettings, 'baseUrl' | 'model' | 'apiKey' | 'preset'>) {
   if (!isConfigReady.value) await loadLlmProviderSettings()
-  const config = captureConfig()
+  const config = captureConfig(connection)
   const content = JSON.stringify(config, null, 2)
   configLocation.value = await writeConfig(content)
   if (!isTauriRuntime()) {
-    if (provider.apiKey) sessionStorage.setItem(SESSION_KEY, provider.apiKey)
+    const apiKey = (connection ?? provider).apiKey.trim()
+    if (apiKey) sessionStorage.setItem(SESSION_KEY, apiKey)
     else sessionStorage.removeItem(SESSION_KEY)
   }
   applyConfig(config)

@@ -10,6 +10,14 @@
 
 ---
 
+## 2026-12-02 · 添加功能 · 准备 v0.2.7 硅基流动快捷接入
+
+**改动**：`src/components/AiModelSettings.vue`、`src/components/AiDocumentConverter.vue`、`src/composables/useLlmSettings.ts`、`src/services/llmClient.ts` 区分快捷连接和自定义连接。`src/config/siliconFlowPricing.ts`、`src/services/siliconFlow.ts`、`src/App.vue` 和 `src-tauri/src/lib.rs` 支持安装版直接核价，`vite.config.ts` 和 `docker/nginx.conf` 为 Web 提供同源核价，不转发密钥。无法确认免费时停止转换，不发送文档、不切换模型。
+
+**发行范围**：同步教程、公开配置说明、Node/Rust/Tauri/前端版本和 `docs/RELEASE_NOTES_v0.2.7.md`。以 v0.2.6 为基线，不纳入未提交的界面动效、排版和宣传资料改动。
+
+**验证**：174 项前端测试、20 项 Rust 测试、生产构建、发行资源检查及 16 项 macOS 打包预检通过。在独立候选的浏览器预览中，以模拟账号列表配合官网真实价格验证候选筛选；模拟收费或核价失败时，两次都未发起模型调用。
+
 ## 2026-12-02 · 项目迭代 · 准备 v0.2.6 双平台发行
 
 **目的**：从同一版本源码构建 Windows x64 NSIS 安装程序和 macOS 通用测试包，不覆盖 v0.2.5 资产。

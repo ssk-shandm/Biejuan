@@ -11,6 +11,29 @@ mod public_banks;
 const DEFAULT_LLM_CONFIG: &str =
     include_str!("../../public/config/examples/llm-user-config.example.json");
 
+#[tauri::command]
+async fn read_siliconflow_pricing(route: &str) -> Result<String, String> {
+    let url = match route {
+        "xing4" => "https://www.siliconflow.cn/models/XingChenAGI%2FXing4.0-29B",
+        "glm-z1" => "https://www.siliconflow.cn/models/THUDM%2FGLM-Z1-9B-0414",
+        _ => return Err("不支持核价的模型".to_string()),
+    };
+    let request_error = || "无法读取硅基流动官网价格".to_string();
+    let response = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| request_error())?
+        .get(url)
+        .send()
+        .await
+        .map_err(|_| request_error())?;
+    if !response.status().is_success() {
+        return Err(request_error());
+    }
+    response.text().await.map_err(|_| request_error())
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LlmConfigPayload {
@@ -669,6 +692,7 @@ pub fn run() {
             save_question_bank,
             delete_question_bank,
             read_llm_config,
+            read_siliconflow_pricing,
             write_llm_config,
             open_llm_config_file,
             download_and_install_update,

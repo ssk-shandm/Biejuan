@@ -20,6 +20,7 @@ public/config/
 `config/llm-config.json` 管理模型连接、请求和 OCR 参数，主要字段包括：
 
 - `provider.baseUrl`、`provider.model`；
+- `provider.preset`（可选）：值为 `siliconflow-guided` 时固定使用硅基流动中国站，转换前自动复查所选模型是否可用及官网输入、输出价格是否仍为免费；未设置时沿用自定义连接。
 - `request.temperature`；
 - `request.maxOutputTokens`；
 - `request.timeoutMs`；
