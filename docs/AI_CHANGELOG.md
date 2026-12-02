@@ -10,6 +10,12 @@
 
 ---
 
+## 2026-12-02 · 项目迭代 · 准备 v0.2.6 双平台发行
+
+**目的**：从同一版本源码构建 Windows x64 NSIS 安装程序和 macOS 通用测试包，不覆盖 v0.2.5 资产。
+
+**改动**：同步 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src-tauri/tauri.conf.json`、`src/config/appInfo.ts` 的版本。`.github/workflows/macos-build.yml` 将验收通过的资产上传到发行草稿，等双端资产齐备后发布；更新 `docs/MACOS_BUILD.md`、`docs/TAURI_GUIDE.md` 和 `docs/RELEASE_NOTES_v0.2.6.md`。构建验收结果随 GitHub Release 留档。
+
 ## 2026-12-02 · Bug 优化 · 修复 macOS DMG 静态复验误报
 
 **目的**：首次 CI 已成功构建、挂载和验签，但静态复验误报 DMG 损坏，导致安装包未上传。

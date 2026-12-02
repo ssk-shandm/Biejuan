@@ -58,14 +58,14 @@ npm run test:rust     # 20 项 Rust 测试（Windows 上跑，验证 Windows 分
 
 默认目标跑完后，在对应 Actions 运行页的 Artifacts 里下载 `biejuan-macos-universal-apple-darwin`。手动验收不会创建标签或 GitHub Release。
 
-### 打标签自动发版
+### 打标签生成发行草稿
 
 ```bash
 git tag v0.2.6
 git push origin v0.2.6
 ```
 
-标签触发时，dmg、sha256 和验收报告会自动挂到对应的 GitHub Release。发布前记得同步 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json`、`src/config/appInfo.ts` 的版本号——`scripts/test-release-baseline.mjs` 会拦住不一致。
+标签触发时，DMG、SHA-256 和验收报告会上传到对应的 GitHub Release 草稿。确认 Windows 安装包和校验文件也已上传后再发布。发布前同步 Node、Rust、Tauri 和前端的版本字段；`scripts/test-release-baseline.mjs` 会拦住不一致。
 
 ## 在 Mac 上本地构建（可选）
 
@@ -173,16 +173,7 @@ npm run inspect:macos -- dist/macos/别卷_0.2.5_universal.dmg
 
 ## 用户首次打开被拦截
 
-未公证的构建在 macOS 上会提示「无法验证开发者」或「已损坏」。给用户的两个方案：
-
-1. 「访达」里右键点击 `别卷.app` → **打开** → 再次确认「打开」；
-2. 或执行一次：
-
-```bash
-xattr -dr com.apple.quarantine /Applications/别卷.app
-```
-
-Release 说明里已经写好这两段（见 `.github/workflows/macos-build.yml` 的 `body`）。
+当前测试包未公证。若 macOS 只提示无法验证开发者，请先核验官方发布来源与 SHA-256，再参阅 [Apple 的单个应用打开说明](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unidentified-developer-mh40616/mac)。如果系统报告恶意软件，不要继续。
 
 ## 以后要正式签名 + 公证
 

@@ -2,7 +2,7 @@
 
 仓库根目录保留 [README](../README.md)；本文中的命令均在仓库根目录执行。发行前同步更新 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src-tauri/tauri.conf.json`、`src/config/appInfo.ts` 版本号。
 
-版本状态（2026-10-23）：本次补丁版本字段统一为 v0.2.5；发布状态、资产和验证结果见 [v0.2.5 发行说明](RELEASE_NOTES_v0.2.5.md)。
+当前版本 v0.2.6，见 [发行说明](RELEASE_NOTES_v0.2.6.md)。
 
 ## 环境
 
@@ -43,7 +43,7 @@ npx tauri android build --apk --target aarch64 --ci
 ## 发布与检查更新
 
 1. 运行类型检查、测试、Web 构建和 Windows 安装包构建；若发布 Android APK，再完成 Android 构建和有效签名校验，确保声明的资产版本一致。
-2. 提交源码并推送；创建对应版本标签（本次为 `v0.2.5`）及 GitHub Release，上传发行说明声明的 Windows NSIS 安装包及签名 APK（若发布 Android），不上传测试用独立 EXE。
+2. 提交源码并推送；创建对应版本标签及 GitHub Release 草稿，上传发行说明声明的安装包。Windows 上传 NSIS 安装程序，不上传测试用独立 EXE；若有 macOS 包，确认 [macOS CI](MACOS_BUILD.md) 也已上传并验收，再发布草稿。
 3. 沿用 `别卷 v<版本>` 标题。从 v0.2.2 开始，后续每次 GitHub Release 正文和对应发行说明统一按 [发布说明模板](RELEASE_TEMPLATE.md) 编写，依次使用 `## 更新摘要`、`## 详细更新`、`## 安装与注意事项` 三个二级标题，不再沿用旧版长篇开发报告格式；可在这些章节下细分三级标题。摘要面向用户说明新增、修复和体验改善，没有新增时不虚构；验证结果放在详细更新，平台要求、备份、限制及校验值放在安装与注意事项。历史发行说明保持原样。
 4. Windows 下载资产命名为 `biejuan-<版本>-x64-setup.exe`，记录字节数及 SHA-256；只上传本次构建，不覆盖历史版本资产。
 5. Windows 客户端通过 GitHub Releases 的 latest API 检查新版并查找 `*-setup.exe` 安装包；Android 不会自动安装 Windows 更新。
