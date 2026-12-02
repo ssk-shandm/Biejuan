@@ -10,6 +10,14 @@
 
 ---
 
+## 2026-12-02 · Bug 优化 · 修复 macOS DMG 静态复验误报
+
+**目的**：首次 CI 已成功构建、挂载和验签，但静态复验误报 DMG 损坏，导致安装包未上传。
+
+**改动**：`scripts/inspect-macos-artifact.mjs` 分开校验数据叉和主 CRC32，解析 `blkx` 数组中的所有 `mish` 块，并识别分区偏移、零填充块。保留 `.sha256`、CRC32 不一致和结构损坏的拦截。更新 `scripts/test-inspect-macos-artifact.mjs` 测试样本和 `docs/MACOS_BUILD.md`。
+
+**验证**：29 项 macOS 相关测试通过；在真实 `hdiutil` 生成的 HFS+ UDZO、多分区镜像和模拟仅含主 CRC32 的样本上运行 CLI，合法样本未误报，改坏的样本仍被拦截。别卷安装包待推送后重新跑 CI。
+
 ## 2026-12-01 · 项目迭代 · macOS 打包迁移与窗口截图验收
 
 **目的**：迁移已停用的构建机，让没有 Mac 的用户也可以查看实际应用窗口。

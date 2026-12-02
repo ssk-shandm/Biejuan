@@ -57,10 +57,11 @@ const BLKX_CHUNK = {
   0x00000001: 'raw',
   0x00000002: 'ignore',
   0x7ffffffe: 'comment',
+  0x80000004: 'adc',
   0x80000005: 'zlib',
   0x80000006: 'bzip2',
-  0x80000007: 'adc',
-  0x80000008: 'lzfse',
+  0x80000007: 'lzfse',
+  0x80000008: 'lzma',
   0xffffffff: 'end',
 }
 
@@ -94,23 +95,20 @@ export function readKoly(buffer) {
 /** 解析 XML plist 里的 blkx 块（每块描述一个分区）。 */
 export function readBlkx(xml) {
   const blocks = []
-  // 真实镜像里 blkx 是 <key>blkx</key><array><dict>…</dict></array>，
-  // 但也有直接跟 <dict> 的变体，两种都接受
-  const blockRe = /<key>blkx<\/key>\s*(?:<array>\s*)?<dict>([\s\S]*?)<\/dict>/g
-  let blockMatch
-  while ((blockMatch = blockRe.exec(xml)) !== null) {
-    const body = blockMatch[1]
+  const entries = /<key>blkx<\/key>\s*(?:<array>([\s\S]*?)<\/array>|(<dict>[\s\S]*?<\/dict>))/.exec(xml)
+  must(entries, 'XML plist 中没有 blkx 分区表')
+  for (const [, body] of (entries[1] ?? entries[2]).matchAll(/<dict>([\s\S]*?)<\/dict>/g)) {
     const nameMatch = /<key>Name<\/key>\s*<string>([^<]*)<\/string>/.exec(body)
     const dataMatch = /<key>Data<\/key>\s*<data>([\s\S]*?)<\/data>/.exec(body)
-    if (!dataMatch) continue
+    must(dataMatch, 'blkx 分区缺少 Data 块')
 
     const raw = Buffer.from(dataMatch[1].replace(/\s+/g, ''), 'base64')
-    must(raw.subarray(0, 4).toString('ascii') === 'mish', 'blkx 块魔数错误')
+    must(raw.length >= 204 && raw.subarray(0, 4).toString('ascii') === 'mish', 'blkx Data 块缺少有效的 mish 头')
 
     const sectorCount = Number(raw.readBigUInt64BE(16))
-    const checksumType = raw.readUInt32BE(68)
-    const checksumSize = raw.readUInt32BE(72)
-    const checksum = raw.readUInt32BE(76)
+    const dataStart = Number(raw.readBigUInt64BE(24))
+    const checksumType = raw.readUInt32BE(64)
+    const checksumSize = raw.readUInt32BE(68)
     const chunkCount = raw.readUInt32BE(200)
     must(204 + chunkCount * 40 <= raw.length, 'blkx chunk 表越界，镜像已损坏')
 
@@ -125,23 +123,32 @@ export function readBlkx(xml) {
         compressedLength: Number(raw.readBigUInt64BE(at + 32)),
       })
     }
-    blocks.push({ name: nameMatch ? nameMatch[1] : '', sectorCount, checksumType, checksumSize, checksum, runs })
+    blocks.push({
+      name: nameMatch ? decodeXml(nameMatch[1]) : '',
+      sectorCount, dataStart, checksumType, checksumSize, checksum: raw.subarray(72, 76), runs,
+    })
   }
   must(blocks.length > 0, 'XML plist 中没有任何 blkx 块，镜像结构不完整')
   return blocks
 }
 
-/** 解出某个 blkx 块开头至少 `need` 字节；遇到不支持的压缩算法返回 null。 */
-function readBlockHead(buffer, dataForkOffset, block, need) {
+/** 解出分区开头至少 `need` 字节；遇到不支持的压缩算法抛出 Unsupported。 */
+function readBlockHead(dataFork, block, need) {
   let collected = Buffer.alloc(0)
   for (const run of block.runs) {
     if (collected.length >= need) break
     if (run.type === 0x7ffffffe || run.type === 0xffffffff) continue
 
-    const from = dataForkOffset + run.compressedOffset
+    if (run.type === 0x00000000 || run.type === 0x00000002) {
+      const length = Math.min(run.sectorCount * 512, need - collected.length)
+      collected = Buffer.concat([collected, Buffer.alloc(length)])
+      continue
+    }
+
+    const from = block.dataStart + run.compressedOffset
     const to = from + run.compressedLength
-    must(to <= buffer.length, 'chunk 偏移超出文件范围，镜像已损坏')
-    const slice = buffer.subarray(from, to)
+    must(to <= dataFork.length, 'chunk 偏移超出数据叉范围，镜像已损坏')
+    const slice = dataFork.subarray(from, to)
 
     if (run.type === 0x00000001) {
       collected = Buffer.concat([collected, slice])
@@ -151,10 +158,8 @@ function readBlockHead(buffer, dataForkOffset, block, need) {
       } catch (error) {
         throw new Error(`zlib 解压失败，镜像已损坏：${error.message}`)
       }
-    } else if (run.type === 0x00000000) {
-      collected = Buffer.concat([collected, Buffer.alloc(run.sectorCount * 512)])
     } else {
-      return null // bzip2 / lzfse / adc 需要额外依赖
+      throw new Unsupported(BLKX_CHUNK[run.type] ?? `0x${run.type.toString(16)}`)
     }
   }
   return collected.length >= need ? collected.subarray(0, need) : null
@@ -175,16 +180,27 @@ export function inspectDmg(path) {
   }
 
   const dataEnd = koly.dataForkOffset + koly.dataForkLength
-  if (dataEnd > buffer.length) {
+  if (!Number.isSafeInteger(dataEnd) || dataEnd > buffer.length - 512) {
     results.push(bad('数据叉边界', `数据叉结束于 ${dataEnd}，文件只有 ${buffer.length} 字节`))
     return results
   }
   results.push(pass('数据叉边界', `偏移 ${koly.dataForkOffset}，长度 ${human(koly.dataForkLength)}`))
 
+  const dataFork = buffer.subarray(koly.dataForkOffset, dataEnd)
+  if (koly.dataChecksumType === 2 && koly.dataChecksumSize === 32) {
+    const computed = crc32(dataFork)
+    results.push(computed === koly.dataChecksum
+      ? pass('数据叉 CRC32', `${hex32(computed)} 与镜像记录一致`)
+      : bad('数据叉 CRC32', `实际 ${hex32(computed)}，镜像记录 ${hex32(koly.dataChecksum)}`))
+  } else {
+    results.push(warn('数据叉 CRC32', '没有可复算的数据叉 CRC32；请核对 .sha256，Mac 上可运行 hdiutil verify'))
+  }
+
   // XML plist 与分区表
   let blocks = []
   try {
-    must(koly.xmlOffset + koly.xmlLength <= buffer.length, 'XML 区段超出文件范围')
+    must(koly.xmlOffset >= dataEnd && Number.isSafeInteger(koly.xmlOffset + koly.xmlLength) &&
+      koly.xmlOffset + koly.xmlLength <= buffer.length - 512, 'XML 区段超出镜像元数据范围')
     const xml = buffer.subarray(koly.xmlOffset, koly.xmlOffset + koly.xmlLength).toString('utf8')
     must(xml.includes('<plist'), 'XML 区段不是 plist')
     blocks = readBlkx(xml)
@@ -204,38 +220,13 @@ export function inspectDmg(path) {
     return results
   }
 
-  // 数据叉 CRC 覆盖压缩数据；主 CRC 则覆盖各 blkx 表中的 CRC 值。
-  const checksumFailures = []
-  const checksumPasses = []
-  const dataForkCrc = crc32(buffer.subarray(koly.dataForkOffset, dataEnd)) >>> 0
-  if (koly.dataChecksumType === 2 && koly.dataChecksumSize === 32) {
-    if (koly.dataChecksum === dataForkCrc) {
-      checksumPasses.push(`数据叉 ${hex32(dataForkCrc)}`)
-    } else {
-      checksumFailures.push(`数据叉实际 ${hex32(dataForkCrc)}，记录 ${hex32(koly.dataChecksum)}`)
-    }
-  }
-
+  // UDIF 主 CRC32 覆盖拼接后的分区 CRC32 字段（大端），不是压缩数据叉。
   if (koly.masterChecksumType === 2 && koly.masterChecksumSize === 32) {
-    const blockChecksums = blocks.filter((block) => block.checksumType === 2 && block.checksumSize === 32)
-    if (blockChecksums.length > 0) {
-      const checksumBytes = Buffer.alloc(blockChecksums.length * 4)
-      blockChecksums.forEach((block, index) => checksumBytes.writeUInt32BE(block.checksum, index * 4))
-      const masterCrc = crc32(checksumBytes) >>> 0
-      if (masterCrc === koly.masterChecksum) {
-        checksumPasses.push(`主校验和 ${hex32(masterCrc)}`)
-      } else {
-        checksumFailures.push(`主校验和实际 ${hex32(masterCrc)}，记录 ${hex32(koly.masterChecksum)}`)
-      }
-    }
-  }
-
-  if (checksumFailures.length > 0) {
-    results.push(bad('校验和（CRC32）', `${checksumFailures.join(' / ')}；文件已损坏或被改动`))
-  } else if (checksumPasses.length > 0) {
-    results.push(pass('校验和（CRC32）', checksumPasses.join('；')))
-  } else {
-    results.push(warn('校验和', '镜像未写入可识别的 CRC32 校验和，无法在本机校验完整性（Mac 上 hdiutil verify 仍会检查）'))
+    const checksums = blocks.filter(block => block.checksumType === 2 && block.checksumSize === 32)
+    const computed = checksums.reduce((sum, block) => crc32(block.checksum, sum), 0)
+    results.push(computed === koly.masterChecksum
+      ? pass('主 CRC32', `${hex32(computed)} 与分区校验值一致`)
+      : bad('主 CRC32', `实际 ${hex32(computed)}，镜像记录 ${hex32(koly.masterChecksum)}`))
   }
 
   // 卷头：HFS+ 卷头在卷内偏移 1024；逐个分区找
@@ -244,15 +235,16 @@ export function inspectDmg(path) {
   for (const block of blocks) {
     let head
     try {
-      head = readBlockHead(buffer, koly.dataForkOffset, block, 1536)
+      head = readBlockHead(dataFork, block, 1536)
     } catch (error) {
+      if (error instanceof Unsupported) {
+        unsupported = error.message
+        continue
+      }
       results.push(bad('HFS+ 卷头', error.message))
       return results
     }
-    if (head === null) {
-      unsupported = block.runs.map((run) => BLKX_CHUNK[run.type] ?? run.type).find((name) => name !== 'raw' && name !== 'zlib' && name !== 'zero')
-      continue
-    }
+    if (head === null) continue
     const signature = head.subarray(1024, 1026).toString('ascii')
     if (signature === 'H+' || signature === 'HX') {
       volumeFound = { name: block.name, signature }

@@ -19,18 +19,17 @@ import {
 
 const SECTOR = 512
 
-function blkxBuffer({ sectorCount, chunks, checksum }) {
+function blkxBuffer({ firstSector = 0, sectorCount, checksum, chunks, signature = 'mish' }) {
   const header = Buffer.alloc(204)
-  header.write('mish', 0, 'ascii')
+  header.write(signature, 0, 'ascii')
   header.writeUInt32BE(1, 4)
-  header.writeBigUInt64BE(0n, 8)
+  header.writeBigUInt64BE(BigInt(firstSector), 8)
   header.writeBigUInt64BE(BigInt(sectorCount), 16)
   header.writeBigUInt64BE(0n, 24)
-  header.writeBigUInt64BE(BigInt(sectorCount * SECTOR), 32)
-  header.writeUInt32BE(0, 40)
-  header.writeUInt32BE(2, 68)
-  header.writeUInt32BE(32, 72)
-  header.writeUInt32BE(checksum, 76)
+  header.writeUInt32BE(sectorCount, 32)
+  header.writeUInt32BE(2, 64) // 分区 CRC32（校验解压后的分区数据）
+  header.writeUInt32BE(32, 68)
+  header.writeUInt32BE(checksum, 72)
   header.writeUInt32BE(chunks.length, 200)
 
   const table = Buffer.alloc(chunks.length * 40)
@@ -48,13 +47,8 @@ function blkxBuffer({ sectorCount, chunks, checksum }) {
 }
 
 /** 组装一个结构完整（且 CRC 正确）的 UDIF 镜像。 */
-function buildDmg({
-  volumeSignature = 'H+',
-  corruptChecksum = false,
-  corruptDataForkChecksum = false,
-  dataForkChecksum = false,
-  compression = 'zlib',
-} = {}) {
+function buildDmg({ volumeSignature = 'H+', corruptChecksum = false, compression = 'zlib', dataCrc = true,
+  corruptMaster = false, mishSignature = 'mish', metadataPartition = false } = {}) {
   // 卷数据：8 个扇区，HFS+ 卷头签名固定在偏移 1024
   const volume = Buffer.alloc(8 * SECTOR)
   volume.write(volumeSignature, 1024, 'ascii')
@@ -62,20 +56,27 @@ function buildDmg({
   const payload = compression === 'zlib' ? deflateSync(volume) : volume
   const chunkType = compression === 'zlib' ? 0x80000005 : 0x00000001
 
-  const blockChecksum = crc32(volume) >>> 0
   const blkx = blkxBuffer({
+    firstSector: metadataPartition ? 1 : 0,
     sectorCount: 8,
-    checksum: blockChecksum,
+    checksum: crc32(volume),
+    signature: mishSignature,
     chunks: [{ type: chunkType, sectorNumber: 0, sectorCount: 8, compressedOffset: 0, compressedLength: payload.length }],
   })
+  const blocks = metadataPartition
+    ? [blkxBuffer({ sectorCount: 1, checksum: crc32(Buffer.alloc(SECTOR)), chunks: [
+      { type: 2, sectorNumber: 0, sectorCount: 1, compressedOffset: 0, compressedLength: 0 },
+    ] }), blkx]
+    : [blkx]
+  const blockEntries = blocks.map(block => `<dict>
+<key>Name</key><string>disk image</string>
+<key>Data</key><data>${block.toString('base64')}</data>
+</dict>`).join('\n')
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>resource-fork</key><dict>
-<key>blkx</key><array><dict>
-<key>Name</key><string>disk image</string>
-<key>Data</key><data>${blkx.toString('base64')}</data>
-</dict></array>
+<key>blkx</key><array>${blockEntries}</array>
 </dict></dict></plist>`
 
   const xmlBuffer = Buffer.from(xml, 'utf8')
@@ -84,13 +85,8 @@ function buildDmg({
   const xmlOffset = dataForkLength
   const xmlLength = xmlBuffer.length
 
-  const masterChecksum = corruptChecksum ? 0xdeadbeef : crc32(Buffer.from([
-    (blockChecksum >>> 24) & 0xff,
-    (blockChecksum >>> 16) & 0xff,
-    (blockChecksum >>> 8) & 0xff,
-    blockChecksum & 0xff,
-  ])) >>> 0
-  const forkChecksum = corruptDataForkChecksum ? 0xdeadbeef : crc32(payload) >>> 0
+  const dataChecksum = crc32(payload)
+  const masterChecksum = crc32(Buffer.concat(blocks.map(block => block.subarray(72, 76))))
 
   const koly = Buffer.alloc(512)
   koly.write('koly', 0, 'ascii')
@@ -100,20 +96,20 @@ function buildDmg({
   koly.writeBigUInt64BE(0n, 16)
   koly.writeBigUInt64BE(BigInt(dataForkOffset), 24)
   koly.writeBigUInt64BE(BigInt(dataForkLength), 32)
-  // 数据叉校验和在 hdiutil 镜像中可选。
-  if (dataForkChecksum) {
+  // dataChecksum @80：type=2(CRC32) size=32
+  if (dataCrc) {
     koly.writeUInt32BE(2, 80)
     koly.writeUInt32BE(32, 84)
-    koly.writeUInt32BE(forkChecksum, 88)
+    koly.writeUInt32BE(corruptChecksum ? (dataChecksum ^ 1) >>> 0 : dataChecksum, 88)
   }
   koly.writeBigUInt64BE(BigInt(xmlOffset), 216)
   koly.writeBigUInt64BE(BigInt(xmlLength), 224)
   koly.writeBigUInt64BE(0n, 232) // reserved1[0]
   koly.writeUInt32BE(2, 352)
   koly.writeUInt32BE(32, 356)
-  koly.writeUInt32BE(masterChecksum, 360)
+  koly.writeUInt32BE(corruptMaster ? (masterChecksum ^ 1) >>> 0 : masterChecksum, 360)
   koly.writeUInt32BE(1, 488)
-  koly.writeBigUInt64BE(8n, 492)
+  koly.writeBigUInt64BE(metadataPartition ? 9n : 8n, 492)
 
   return Buffer.concat([payload, xmlBuffer, koly])
 }
@@ -299,7 +295,8 @@ test('完整的 dmg 通过全部静态检查', () => {
 
     const map = statuses(results)
     assert.equal(map['koly 尾部结构'], 'PASS')
-    assert.equal(map['校验和（CRC32）'], 'PASS')
+    assert.equal(map['数据叉 CRC32'], 'PASS')
+    assert.equal(map['主 CRC32'], 'PASS')
     assert.equal(map['blkx 分区表'], 'PASS')
     assert.equal(map['HFS+ 卷头'], 'PASS')
   })
@@ -321,18 +318,44 @@ test('校验和被改动的 dmg 被拦下', () => {
     const path = join(dir, 'corrupt.dmg')
     writeFileSync(path, buildDmg({ corruptChecksum: true }))
     const map = statuses(inspectFile(path))
-    assert.equal(map['校验和（CRC32）'], 'FAIL')
+    assert.equal(map['数据叉 CRC32'], 'FAIL')
+    assert.equal(map['主 CRC32'], 'PASS')
   })
 })
 
-test('数据叉 CRC32 单独存在时也能校验', () => {
+test('仅有主 CRC32 的多分区 hdiutil 镜像不误报数据叉损坏', () => {
   withTempDir((dir) => {
-    const path = join(dir, 'data-fork-checksum.dmg')
-    writeFileSync(path, buildDmg({ dataForkChecksum: true }))
-    assert.equal(statuses(inspectFile(path))['校验和（CRC32）'], 'PASS')
+    const path = join(dir, 'master-only.dmg')
+    const buffer = buildDmg({ dataCrc: false, metadataPartition: true })
+    writeFileSync(path, buffer)
+    const digest = createHash('sha256').update(buffer).digest('hex')
+    writeFileSync(`${path}.sha256`, `${digest}  master-only.dmg\n`)
+    const map = statuses(inspectFile(path))
+    assert.equal(map['sha256 校验'], 'PASS')
+    assert.equal(map['数据叉 CRC32'], 'WARN')
+    assert.equal(map['主 CRC32'], 'PASS')
+    assert.equal(map['blkx 分区表'], 'PASS')
+    assert.equal(map['HFS+ 卷头'], 'PASS')
+  })
+})
 
-    writeFileSync(path, buildDmg({ dataForkChecksum: true, corruptDataForkChecksum: true }))
-    assert.equal(statuses(inspectFile(path))['校验和（CRC32）'], 'FAIL')
+test('主 CRC32 被改动时，数据叉 CRC32 正确也会报错', () => {
+  withTempDir((dir) => {
+    const path = join(dir, 'wrong-master.dmg')
+    writeFileSync(path, buildDmg({ corruptMaster: true }))
+    const map = statuses(inspectFile(path))
+    assert.equal(map['数据叉 CRC32'], 'PASS')
+    assert.equal(map['主 CRC32'], 'FAIL')
+  })
+})
+
+test('blkx 的 Data 块仍会拦截错误的块头签名', () => {
+  withTempDir((dir) => {
+    const path = join(dir, 'wrong-block-header.dmg')
+    writeFileSync(path, buildDmg({ mishSignature: 'blkx' }))
+    const blockCheck = inspectFile(path).find(item => item.name === 'blkx 分区表')
+    assert.equal(blockCheck?.status, 'FAIL')
+    assert.match(blockCheck?.detail ?? '', /mish/)
   })
 })
 
@@ -365,7 +388,7 @@ test('不支持的压缩算法记为 WARN 而不是 FAIL', () => {
     assert.equal(blocks.length, 1)
 
     const blkx = Buffer.from(/<key>Data<\/key>\s*<data>([\s\S]*?)<\/data>/.exec(xml)[1].replace(/\s+/g, ''), 'base64')
-    blkx.writeUInt32BE(0x80000008, 204)
+    blkx.writeUInt32BE(0x80000007, 204)
     const patched = xml.replace(
       /<key>Data<\/key>\s*<data>[\s\S]*?<\/data>/,
       `<key>Data</key><data>${blkx.toString('base64')}</data>`,

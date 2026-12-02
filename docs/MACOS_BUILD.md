@@ -133,8 +133,8 @@ npm run inspect:macos -- dist/macos/别卷_0.2.5_universal.dmg
 | --- | --- | --- |
 | sha256 | 与同名 `.sha256` 比对 | 下载被截断、被代理替换 |
 | dmg 结构 | 读末尾 512 字节的 `koly` 块 | 文件被截断（最典型的下载失败） |
-| 完整性 | 对数据叉重算 CRC32，与镜像记录比对 | 字节被改动（hdiutil verify 的核心检查） |
-| 分区表 | 解析 XML plist 里的 `blkx`，核对扇区总数 | 镜像结构损坏 |
+| 完整性 | 有数据叉 CRC32 时重算并比对；主 CRC32 单独按分区校验值复算 | 不把主校验和当作数据叉校验和；缺少数据叉 CRC32 时，核对 `.sha256` 并以 Mac 的 `hdiutil verify` 为准 |
+| 分区表 | 读取 XML plist 的全部 `blkx` 条目，检查各条目的 `mish` 块头及扇区总数 | 镜像结构损坏 |
 | 卷头 | 解压首个 chunk，读偏移 1024 的卷签名 | 里面确实是一个 HFS+ 卷 |
 | 架构 | 解析 Mach-O fat 头 | 是不是真的 universal（arm64 + x86_64） |
 | WebView | 读 `LC_LOAD_DYLIB` 列表 | 是否链接系统 WebKit（而非捆绑 Chromium） |
@@ -151,11 +151,12 @@ npm run inspect:macos -- dist/macos/别卷_0.2.5_universal.dmg
 [PASS] dmg 体积 — 18.4 MB
 [PASS] koly 尾部结构 — version=4，声明 40960 个扇区
 [PASS] 数据叉边界 — 偏移 0，长度 18.2 MB
-[PASS] 校验和（CRC32） — 数据叉校验和 5b3c9e21 与数据叉一致
+[PASS] 数据叉 CRC32 — 5b3c9e21 与镜像记录一致
 [PASS] blkx 分区表 — 3 个分区，12 个 chunk，扇区数一致
+[PASS] 主 CRC32 — 16fff2f3 与分区校验值一致
 [PASS] HFS+ 卷头 — H+（卷名 别卷）
 
-[inspect:macos] OK - 7 项通过（0 项需在 Mac 上复核）。
+[inspect:macos] OK - 8 项通过（0 项需在 Mac 上复核）。
 ```
 
 **这一层仍然替代不了真机**：Finder 双击、安装拖放、Gatekeeper 弹窗和安装后数据，需要在 Mac 上手动验。CI 报告记录自动验证结果；若有应用窗口截图，可以从 Windows 复核截图中对应页面的呈现。
