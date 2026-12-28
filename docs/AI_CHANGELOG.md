@@ -14,7 +14,7 @@
 
 **改动**：版本号同步为 v0.2.8（`package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src-tauri/tauri.conf.json`、`src/config/appInfo.ts`）；新增 `docs/RELEASE_NOTES_v0.2.8.md`，`README.md`、`docs/TAURI_GUIDE.md` 的版本入口指向 v0.2.8。本版汇总桌面端本地网关原生 HTTP 接入与端口作用域修复、复合题子题类型校验修复，以及工作区已有的界面切换动效和 Mermaid 文字修复。
 
-**验证**：`npm run verify` 通过（179 项测试，含 lint、type-check、config:check）；`cargo test` 20 项通过；`npm run build`、`npm run tauri:build`、`npm run release:check` 通过并生成 Windows x64 NSIS 安装包。已推送 main、v0.2.8 标签与 GitHub Release。
+**验证**：`npm run verify` 通过（179 项测试，含 lint、type-check、config:check）；`cargo test` 20 项通过；`npm run build`、`npm run tauri:build`、`npm run release:check` 通过并生成 Windows x64 NSIS 安装包。已推送 main、v0.2.8 标签与 GitHub Release；macOS Build 工作流（run 52259788842）通过 `.app` / `.dmg` 自动验收和静态复验，并补传 `biejuan-0.2.8-macos-universal.dmg`。
 
 ## 2026-12-28 · Bug 优化 · 放行复合题的简答、程序分析与编程子题
 
