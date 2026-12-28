@@ -95,6 +95,24 @@ function isTauriRuntime() {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 }
 
+export async function llmFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  if (!isTauriRuntime()) return fetch(input, init)
+
+  const { fetch: nativeFetch } = await import('@tauri-apps/plugin-http')
+  const redirect = init?.redirect
+  try {
+    const response = await nativeFetch(input, redirect === 'error' ? { ...init, maxRedirections: 0 } : init)
+    if (redirect === 'error' && [301, 302, 303, 307, 308].includes(response.status)) {
+      await response.body?.cancel().catch(() => undefined)
+      throw new TypeError('Failed to fetch')
+    }
+    return response
+  } catch (error) {
+    if (init?.signal?.aborted) throw init.signal.reason ?? error
+    throw error
+  }
+}
+
 function normalizeConfig(value: unknown): LlmRuntimeConfig {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('LLM config 根节点必须是 JSON 对象。')
@@ -361,7 +379,7 @@ export async function fetchAvailableModels(baseUrl: string, apiKey: string): Pro
   let lastFailure = ''
   for (const endpoint of endpoints) {
     try {
-      const response = await fetch(endpoint, { headers })
+      const response = await llmFetch(endpoint, { headers })
       const body = await response.text()
       let payload: unknown = null
       try { payload = JSON.parse(body) } catch { /* 保留原始错误，下面给出可定位的提示 */ }
@@ -380,7 +398,10 @@ export async function fetchAvailableModels(baseUrl: string, apiKey: string): Pro
     } catch (error) {
       lastFailure = error instanceof Error ? error.message : String(error)
       if (endpoint !== endpoints.at(-1)) continue
-      throw new Error(`${lastFailure}。请确认本地网关已启动，并允许桌面应用跨域访问（CORS）。`)
+      const localHint = isTauriRuntime()
+        ? '请确认本地网关已启动、地址和端口正确。'
+        : '请确认本地网关已启动、地址和端口正确，并允许网页跨域访问（CORS）。'
+      throw new Error(`${lastFailure}。${localHint}`)
     }
   }
   throw new Error(`${lastFailure || '模型服务未返回可用模型列表'}（最后请求地址：${endpoints.at(-1)}）。兼容接口通常返回 {"data":[{"id":"模型名"}]}。`)

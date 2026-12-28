@@ -214,7 +214,9 @@
 .mobile-action:active:not(:disabled) { transform: scale(.985); }
 .mobile-panel { animation: mobile-panel-in .28s ease both; }
 @keyframes mobile-panel-in { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .mobile-settings-tile, .mobile-action, .mobile-screen-enter-active, .mobile-screen-leave-active, .mobile-panel, .mobile-reveal-enter-active, .mobile-reveal-leave-active { animation: none !important; transition: none !important; } }
+.mobile-converter-page.mobile-panel { animation: none; }
+.mobile-converter-page.mobile-converter-enter-active { animation: mobile-panel-in .26s ease both; }
+@media (prefers-reduced-motion: reduce) { .mobile-settings-tile, .mobile-action, .mobile-screen-enter-active, .mobile-screen-leave-active, .mobile-panel, .mobile-reveal-enter-active, .mobile-reveal-leave-active, .mobile-converter-page.mobile-converter-enter-active { animation: none !important; transition: none !important; } }
 @media (max-width: 380px) { .mobile-settings-hero { padding: 17px; } .mobile-settings-hero h2 { font-size: 1.32rem; } .mobile-settings-eyebrow { font-size: .61rem; } }
 
 

@@ -2,16 +2,18 @@
   <main class="mobile-shell">
     <MobileTopBar />
 
-    <!-- 转换器放在 Transition 外保活：切到终端页时不能卸载，否则 onBeforeUnmount 会中止正在进行的转换 -->
-    <MobileConverterView
-      v-if="converterVisited"
-      v-show="screen === 'converter'"
-      @back="openSettings"
-      @configure="openAiSettings"
-      @started="openTerminal"
-    />
+    <!-- 转换器独立过渡，v-show 保留资料和正在运行的请求。 -->
+    <Transition name="mobile-converter" appear>
+      <MobileConverterView
+        v-if="converterVisited"
+        v-show="screen === 'converter'"
+        @back="openSettings"
+        @configure="openAiSettings"
+        @started="openTerminal"
+      />
+    </Transition>
 
-    <Transition name="mobile-screen" mode="out-in">
+    <Transition name="mobile-screen" mode="out-in" :css="screen !== 'converter'">
       <div v-if="screen !== 'converter'" :key="screen" class="mobile-screen-frame">
     <section v-if="screen === 'terminal'" class="mobile-panel mobile-terminal-view">
       <button class="mobile-action" type="button" @click="openConverter">← 返回转换结果</button>

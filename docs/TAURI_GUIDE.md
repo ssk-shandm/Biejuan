@@ -2,7 +2,7 @@
 
 仓库根目录保留 [README](../README.md)；本文中的命令均在仓库根目录执行。发行前同步更新 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src-tauri/tauri.conf.json`、`src/config/appInfo.ts` 版本号。
 
-下一发行版本 v0.2.7，见 [发行说明](RELEASE_NOTES_v0.2.7.md)。
+下一发行版本 v0.2.8，见 [发行说明](RELEASE_NOTES_v0.2.8.md)。
 
 ## 环境
 

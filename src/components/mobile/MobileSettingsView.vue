@@ -24,7 +24,7 @@
         <span class="mobile-settings-tile-copy"><strong>AI 模型配置 <span class="mobile-settings-tag" :class="{ ready: modelReady }">{{ modelReady ? '已配置' : '待配置' }}</span></strong><small>{{ modelReady ? provider.model : '连接模型服务，开启智能转换' }}</small></span>
         <span class="mobile-settings-chevron" :class="{ expanded: showAiSettings }" aria-hidden="true">›</span>
       </button>
-      <Transition name="mobile-reveal">
+      <Transition name="mobile-reveal" appear>
         <div v-if="showAiSettings" id="mobile-ai-settings" class="mobile-settings-expanded">
           <p class="mobile-settings-hint">转换时会读取此处的模型地址、名称与本次会话中的 API Key。请勿使用不信任的服务地址。</p>
           <AiModelSettings />

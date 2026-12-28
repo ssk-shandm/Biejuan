@@ -62,7 +62,12 @@ async function renderDiagrams() {
         const id = `mermaid-${Date.now()}-${index}-${Math.random().toString(36).slice(2)}`
         const { svg } = await mermaidModule.default.render(id, diagram.source)
         if (version !== renderVersion) return
-        container.innerHTML = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true } })
+        // Mermaid 把节点文字放在 foreignObject 里；svg profile 会整段删除该标签，
+        // 导致图形渲染成功但所有文字标签为空。显式放行才能保留文字。
+        container.innerHTML = DOMPurify.sanitize(svg, {
+          USE_PROFILES: { svg: true, svgFilters: true },
+          ADD_TAGS: ['foreignObject'],
+        })
         continue
       }
 

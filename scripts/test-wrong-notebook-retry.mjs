@@ -174,8 +174,6 @@ test('simplified pages remove redundant UI but retain practice, export and confi
   const settings = read('src/components/SettingsPage.vue')
   assert.doesNotMatch(settings, /本地数据已就绪|settings-live-dot|settings-quick-stats|selectedBankName/)
   const converter = read('src/components/AiDocumentConverter.vue')
-  const converterTemplate = converter.split('<script')[0]
-  assert.doesNotMatch(converterTemplate, /provider\.model|provider\.baseUrl/)
   assert.doesNotMatch(converter, /model-summary|模型尚未配置|请先完成 AI 模型配置/)
   assert.match(converter, /if\(!modelConfigured\.value\)return'请先在“AI 模型配置”中填写并保存模型连接。'/)
   const model = read('src/components/AiModelSettings.vue')

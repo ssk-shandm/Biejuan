@@ -1,4 +1,4 @@
-import { buildChatCompletionsEndpoint } from '../composables/useLlmSettings'
+import { buildChatCompletionsEndpoint, llmFetch } from '../composables/useLlmSettings'
 
 export type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string }
 
@@ -47,10 +47,6 @@ class LlmHttpError extends Error {
 
 const MAX_ATTEMPTS = 3
 
-function isAbortError(error: unknown) {
-  return error instanceof DOMException && error.name === 'AbortError'
-}
-
 function sleep(ms: number, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     const timer = setTimeout(resolve, ms)
@@ -65,7 +61,7 @@ function isRetryable(error: unknown) {
   if (error instanceof LlmTruncatedError) return false
   if (error instanceof LlmHttpError) return error.status === 408 || error.status === 409 || error.status === 429 || error.status >= 500
   const message = error instanceof Error ? error.message : String(error)
-  return /empty response|without text content|no readable body|Failed to fetch|fetch failed|network|timed out|timeout|ECONNRESET|terminated|socket/i.test(message)
+  return /empty response|without text content|no readable body|Failed to fetch|fetch failed|error sending request|client error \(connect\)|tcp connect error|connection refused|network|timed out|timeout|ECONNRESET|terminated|socket/i.test(message)
 }
 
 function looksLikeJsonModeUnsupported(error: unknown) {
@@ -144,7 +140,7 @@ export function createLlmClient(connection: LlmConnection, log: LlmLogger, onHtt
     if (disableThinking) body.thinking = { type: 'disabled' }
 
     try {
-      const response = await fetch(endpoint, {
+      const response = await llmFetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -211,7 +207,7 @@ export function createLlmClient(connection: LlmConnection, log: LlmLogger, onHtt
       if (!content.trim()) throw new Error(`Model response ended without text content${finishReason ? `（finish_reason=${finishReason}）` : ''}`)
       return { content, finishReason, usage }
     } catch (error) {
-      if (isAbortError(error) && !outerSignal?.aborted) throw new Error(`请求超时（${connection.timeoutMs} ms 内没有收到数据）`)
+      if (controller.signal.aborted && !outerSignal?.aborted) throw new Error(`请求超时（${connection.timeoutMs} ms 内没有收到数据）`)
       throw error
     } finally {
       clearTimeout(timer)

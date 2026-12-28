@@ -130,7 +130,7 @@
 
 <script setup lang='ts'>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { buildChatCompletionsEndpoint, DEFAULT_LLM_BASE_URL, fetchAvailableModels, useLlmSettings } from '../composables/useLlmSettings'
+import { buildChatCompletionsEndpoint, DEFAULT_LLM_BASE_URL, fetchAvailableModels, llmFetch, useLlmSettings } from '../composables/useLlmSettings'
 import { loadLlmFramework } from '../utils/llmFramework'
 import { buildManualConversionPrompt } from '../utils/manualConversionPrompt'
 import { saveExportBlob } from '../services/fileService'
@@ -354,8 +354,10 @@ async function fetchModels() {
     showMessage(`已获取 ${availableModels.value.length} 个模型，点击输入框可选择。`, 'success')
   } catch (error) {
     const raw = error instanceof Error ? error.message : String(error)
-    const localHint = /failed to fetch|fetch failed|networkerror|网络|跨域|cors/i.test(raw)
-      ? '请确认本地网关已启动、地址和端口正确，并允许桌面应用跨域访问（CORS）。'
+    const localHint = /failed to fetch|fetch failed|networkerror|error sending request|client error \(connect\)|tcp connect error|connection refused|网络|跨域|cors/i.test(raw)
+      ? isDesktopConfig.value
+        ? '请确认本地网关已启动、地址和端口正确。'
+        : '请确认本地网关已启动、地址和端口正确，并允许网页跨域访问（CORS）。'
       : ''
     showMessage(`${raw}${localHint ? ` ${localHint}` : ''}`, 'error')
   } finally {
@@ -372,7 +374,7 @@ async function testConnection() {
   const controller = new AbortController()
   const timeout = window.setTimeout(() => controller.abort(), Math.min(provider.timeoutMs, 30000))
   try {
-    const response = await fetch(buildChatCompletionsEndpoint(baseUrl), {
+    const response = await llmFetch(buildChatCompletionsEndpoint(baseUrl), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey.trim() },
       body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Reply with OK only.' }], temperature: 0, max_tokens: 8 }),
@@ -382,7 +384,7 @@ async function testConnection() {
     if (!response.ok) throw new Error(body?.error?.message || '连接失败（HTTP ' + response.status + '）。')
     showMessage('连接成功。', 'success')
   } catch (error) {
-    showMessage(error instanceof DOMException && error.name === 'AbortError' ? '连接测试超时。' : error instanceof Error ? error.message : '连接失败。', 'error')
+    showMessage(controller.signal.aborted ? '连接测试超时。' : error instanceof Error ? error.message : '连接失败。', 'error')
   } finally {
     window.clearTimeout(timeout)
     isTesting.value = false

@@ -52,7 +52,7 @@
           </div>
         </header>
 
-        <div class="content-body" :class="{ 'content-body-fixed': activeSection === 'runtime-terminal' }">
+        <div ref="contentBody" class="content-body" :class="{ 'content-body-fixed': activeSection === 'runtime-terminal' }">
           <template v-if="activeSection === 'tour'">
             <section class="settings-card" data-tour="tour-entry">
               <div class="card-heading">
@@ -70,9 +70,20 @@
               </div>
             </section>
           </template>
-          <div v-if="converterVisited" v-show="activeSection === 'ai-convert'">
-            <AiDocumentConverter @configure="activeSection = 'ai-model'" @started="activeSection = 'runtime-terminal'" />
-          </div>
+          <!-- 隐藏而不卸载：切到终端时，转换请求和已选资料必须保留。 -->
+          <Transition name="settings-tool" appear>
+            <div v-if="converterVisited" v-show="activeSection === 'ai-convert'">
+              <AiDocumentConverter @configure="activeSection = 'ai-model'" @started="activeSection = 'runtime-terminal'" />
+            </div>
+          </Transition>
+          <Transition name="settings-tool" appear>
+            <div v-if="activeSection === 'ai-model'" key="ai-model">
+              <AiModelSettings />
+            </div>
+            <div v-else-if="activeSection === 'runtime-terminal'" key="runtime-terminal" class="terminal-panel" data-tour="terminal-panel">
+              <RuntimeTerminal />
+            </div>
+          </Transition>
           <template v-if="activeSection === 'resources'">
             <section class="settings-card">
               <div class="card-heading">
@@ -128,18 +139,6 @@
                 {{ resourceMessage }}
               </p>
             </section>
-          </template>
-
-          <template v-else-if="activeSection === 'ai-model'">
-            <div>
-              <AiModelSettings />
-            </div>
-          </template>
-
-          <template v-else-if="activeSection === 'runtime-terminal'">
-            <div class="terminal-panel" data-tour="terminal-panel">
-              <RuntimeTerminal />
-            </div>
           </template>
           <template v-else-if="activeSection === 'diagram'">
             <section class="settings-card">
@@ -411,7 +410,15 @@ watch(() => props.initialSection, value => {
   if (target && target !== activeSection.value) activeSection.value = target
 })
 const converterVisited = ref(activeSection.value === 'ai-convert')
-watch(activeSection, section => { if (section === 'ai-convert') converterVisited.value = true })
+const contentBody = ref<HTMLElement | null>(null)
+watch(activeSection, section => {
+  if (section === 'ai-convert') converterVisited.value = true
+})
+watch(activeSection, section => {
+  if (contentBody.value && (section === 'ai-model' || section === 'ai-convert' || section === 'runtime-terminal')) {
+    contentBody.value.scrollTop = 0
+  }
+}, { flush: 'post' })
 const activeSectionMeta = computed(
   () => settingsSections.find((item) => item.id === activeSection.value) ?? settingsSections[0],
 )
@@ -1351,6 +1358,9 @@ async function openLink(url: string) {
 .settings-nav-item.active { box-shadow: inset 3px 0 0 var(--color-accent), 0 6px 16px rgba(15, 23, 42, .045); }
 .settings-card { animation: settings-card-in .26s ease both; }
 @keyframes settings-card-in { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .settings-card, .settings-nav-item { animation: none !important; transition: none !important; } }
+.settings-tool-enter-active { animation: settings-card-in .26s ease both; }
+@media (prefers-reduced-motion: reduce) {
+  .settings-card, .settings-nav-item, .settings-tool-enter-active { animation: none !important; transition: none !important; }
+}
 
 </style>

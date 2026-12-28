@@ -355,3 +355,35 @@ test('AI 转换草稿允许缺答案并逐题提示，人工导入仍拒绝，�
   const structural = inspectBank(JSON.stringify([{ type: 'single', content: '选项不足', options: { A: '只有一个' }, answer: '' }]), 'x.json', { allowMissingAnswers: true })
   assert.ok(structural.issues.some(item => item.field === 'options'), '选项等结构性错误仍然阻断保存')
 })
+
+test('复合题的简答、程序分析、编程子题通过保存校验，示例题库不再被误拒', () => {
+  const h = harness()
+  const { inspectBank } = h.load('src/utils/bankImport.ts')
+  const { normalizeQuestionBank } = h.load('src/utils/questionSchema.ts')
+  const example = JSON.parse(readFileSync(new URL('../public/config/examples/question-bank.example.json', import.meta.url), 'utf8'))
+  assert.equal(inspectBank(JSON.stringify(example), 'example.json').issues.length, 0)
+
+  const draft = [{
+    id: 'q-1', number: 1, type: 'compound', content: '综合题', answer: '', scenario: '材料',
+    subQuestions: [
+      { id: 1, type: 'short-answer', content: '简答子题', answer: '答案' },
+      { id: 2, type: 'program-analysis', content: '读程序子题', answer: '输出结果' },
+      { id: 3, type: 'code', content: '编程子题', answer: 'print(1)' },
+    ],
+  }]
+  const report = inspectBank(JSON.stringify(draft), 'ai.json', { allowMissingAnswers: true })
+  assert.equal(report.issues.length, 0)
+  assert.deepEqual(Array.from(normalizeQuestionBank(draft)[0].subQuestions ?? [], sub => sub.type), ['文本题', '文本题', '文本题'])
+
+  const invalid = [{
+    id: 'q-bad', number: 1, type: 'compound', content: '综合题', answer: '',
+    subQuestions: [
+      { id: 1, type: 'true-false', content: '判断子题', answer: '对' },
+      { id: 2, type: 'compound', content: '嵌套综合题', answer: '答案' },
+      { id: 3, type: 'unknown-type', content: '未知子题', answer: '答案' },
+    ],
+  }]
+  const bad = inspectBank(JSON.stringify(invalid), 'bad.json', { allowMissingAnswers: true })
+  assert.deepEqual(Array.from(bad.issues, issue => issue.field), ['subQuestions[0].type', 'subQuestions[1].type', 'subQuestions[2].type'])
+  assert.match(bad.issues[0].reason, /true-false/)
+})

@@ -10,6 +10,42 @@
 
 ---
 
+## 2026-12-28 · 项目迭代 · 准备并发布 v0.2.8
+
+**改动**：版本号同步为 v0.2.8（`package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src-tauri/tauri.conf.json`、`src/config/appInfo.ts`）；新增 `docs/RELEASE_NOTES_v0.2.8.md`，`README.md`、`docs/TAURI_GUIDE.md` 的版本入口指向 v0.2.8。本版汇总桌面端本地网关原生 HTTP 接入与端口作用域修复、复合题子题类型校验修复，以及工作区已有的界面切换动效和 Mermaid 文字修复。
+
+**验证**：`npm run verify` 通过（179 项测试，含 lint、type-check、config:check）；`cargo test` 20 项通过；`npm run build`、`npm run tauri:build`、`npm run release:check` 通过并生成 Windows x64 NSIS 安装包。已推送 main、v0.2.8 标签与 GitHub Release。
+
+## 2026-12-28 · Bug 优化 · 放行复合题的简答、程序分析与编程子题
+
+**目的**：用户提供的运行时日志显示，原生 HTTP 已正常调用 Magpie（15:37–15:41 多次模型响应成功，223 道题通过 JSON Schema 校验），但保存题库时在 `inspectBank` 被拦下：子题类型白名单只有文本题、单选、多选、填空，误拒了 Schema 和转换器均允许的 `short-answer`、`program-analysis`、`code` 子题。仓库自带的 `question-bank.example.json` 也会被同样误拒。
+
+**改动**：`src/utils/bankImport.ts` 的子题类型校验按 `normalizeQuestionType` 的结果放行简答题、程序分析题和编程题（加载时仍由 `normalizeSubQuestion` 统一归一为文本题），继续拒绝判断、综合和未知子题类型；错误信息带上实际 type 值。`scripts/test-v02-data-safety.mjs` 新增回归：示例题库及含三类新增子题的 AI 复合题通过 `inspectBank`，非法子题类型仍被拒绝。
+
+**验证**：`node --test scripts/test-v02-data-safety.mjs` 19 项通过；`npm run verify` 179 项测试通过（含 lint、type-check、config:check）。`npm run tauri:build` 重新构建通过。
+
+## 2026-12-28 · Bug 优化 · 修复桌面端原生 HTTP 的端口作用域
+
+**目的**：安装上一版修复后，桌面端提示 `url not allowed on the configured scope: http://127.0.0.1:3425/v1/models`。原因是 URLPattern 的 `http://*` 只匹配默认端口，3425 端口被 Tauri HTTP 作用域拒绝。
+
+**改动**：`src-tauri/capabilities/default.json` 的 `http:default` 允许项改为 `http://*:*` 与 `https://*:*`。`scripts/test-llm-endpoints.mjs` 增加端口通配的回归断言。
+
+**验证**：用 `urlpattern` 0.3.0 实测 `http://*` 对 `http://127.0.0.1:3425/v1/models` 返回 false、`http://*:*` 返回 true；`npm run verify` 178 项测试通过；`npm run tauri:build` 通过，新安装包构建产物的 `capabilities.json` 已包含 `http://*:*`。
+
+## 2026-12-27 · Bug 优化 · 桌面端原生 HTTP 接入本地 Magpie 网关
+
+**目的**：本机 Magpie 网关可连通，但桌面端 WebView 的 `fetch` 会被 CORS 预检拦住：Magpie 日志只收到 `OPTIONS` 并以 `no API key was sent` 拒绝；走 LAN IP 时，该入口还要求已启用的 gateway key。改为桌面端走 Tauri 原生 HTTP，Web 端保持浏览器 `fetch`。
+
+**改动**：`src/composables/useLlmSettings.ts` 新增 `llmFetch`：Tauri 运行时延迟加载 `@tauri-apps/plugin-http`，其余运行方式保持浏览器 `fetch`；保留 `redirect: 'error'` 不跟随重定向的语义，并在超时/取消时抛出原始 `AbortSignal.reason`。`fetchAvailableModels`、`src/components/AiModelSettings.vue` 的连接测试、`src/services/llmClient.ts` 的流式对话都改用它；超时判断改为检查 `controller.signal.aborted`。`src-tauri/src/lib.rs` 注册 `tauri_plugin_http::init()`，`src-tauri/capabilities/default.json` 新增 `http:default` 与 `http://*`、`https://*` 作用域（允许用户自填 API 地址）。`package.json`、`package-lock.json` 固定 `@tauri-apps/plugin-http` 2.5.4，`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 固定 `tauri-plugin-http` 2.5.4，Tauri 仍为 2.11.2。`scripts/test-llm-endpoints.mjs` 新增 3 项回归测试；`README.md` 补充桌面原生通道与 Web 端差异。
+
+**验证**：`npm run verify` 通过（177 项测试，含 lint、type-check、config:check）；`cargo test` 20 项通过；`cargo check`、`npm run build`、`npm run tauri:build`、`npm run release:check` 通过，并生成 v0.2.7 Windows 安装包。排查时 Magpie 日志里的失败请求只有 `OPTIONS`；直接以应用配置的 key 向 `127.0.0.1:3425/v1/chat/completions` 发 POST 返回 200 与 `OK`，切换后的本地配置请求 `/v1/models` 也返回 200 且包含 `group/deepseek`。尚未在安装后的窗口里手动点击测试连接做验收。
+
+## 2026-12-03 · 项目迭代 · 将 v0.2.7 同步到主开发目录
+
+**改动**：`main` 快进至正式标签 `v0.2.7`（`b0f3553`）。保留本地界面改动、题库、错题本和模型配置；发布工作树及其安装包未变动。
+
+**验证**：`npm run verify`（174 项测试）及 `npm run release:check` 通过。浏览器确认首页仍列出本地题库、「关于与更新」显示 `v0.2.7`，AI 设置包含硅基流动快捷接入和自定义 API 两个入口。
+
 ## 2026-12-02 · 添加功能 · 准备 v0.2.7 硅基流动快捷接入
 
 **改动**：`src/components/AiModelSettings.vue`、`src/components/AiDocumentConverter.vue`、`src/composables/useLlmSettings.ts`、`src/services/llmClient.ts` 区分快捷连接和自定义连接。`src/config/siliconFlowPricing.ts`、`src/services/siliconFlow.ts`、`src/App.vue` 和 `src-tauri/src/lib.rs` 支持安装版直接核价，`vite.config.ts` 和 `docker/nginx.conf` 为 Web 提供同源核价，不转发密钥。无法确认免费时停止转换，不发送文档、不切换模型。
@@ -39,6 +75,22 @@
 **改动**：`.github/workflows/macos-build.yml` 改用 `macos-15`，仅手动验收时尝试截图；`scripts/macos-acceptance.sh` 调用新增的 `scripts/capture-macos-gui.swift`，定位实际 `.app` 的首页和文档转换，只截该进程的窗口。报告分别记两页结果，缺少权限时不把进程存活当作 GUI 通过。`.gitignore` 与 `docs/MACOS_BUILD.md` 同步更新；`scripts/test-llm-settings.mjs` 改用已入库的无密钥示例，避免干净检出依赖本地配置。
 
 **验证**：在以当前提交为底、仅覆盖拟提交文件的干净副本上，16 项预检与 `npm run verify` 的 172 项测试通过。工作流 YAML 和 Shell 语法通过；Windows 模拟验证两张成功、只截首页、权限不可用和禁用截图的报告分支。实际 `.app`、`.dmg` 和截图待 GitHub Actions 首次运行。
+
+## 2026-12-01 · 添加功能 · 硅基流动快捷接入自动核价
+
+**目的**：区分账号可用和官网免费，转换前无需手动确认价格。
+
+**改动**：`docker/nginx.conf`、`vite.config.ts` 提供固定的同源核价路由，不转发密钥；`src-tauri/src/lib.rs`、`src/App.vue` 支持安装版直接读官网并在启动时预取已配置模型。`src/config/siliconFlowPricing.ts`、`src/services/siliconFlow.ts` 按完整模型 ID 核对输入和输出价格；`src/components/AiModelSettings.vue` 自动预选已核实的候选，`src/components/AiDocumentConverter.vue` 在发送文档前重新核价，失败或收费时拦截，不换模型。新手教程、README 和公开配置说明同步更新。
+
+**验证**：本地浏览器通过 Vite 同源路由读取两个候选的真实官网价格；用独立 Nginx 进程验证同一配置可返回两个正式模型的价格，未知路由返回 404。模拟模型输出收费及核价接口失败，均未发起模型调用。前端验证 171 项、Rust 测试 20 项及生产构建通过。
+
+## 2026-12-01 · 项目迭代 · 说明硅基流动快捷接入免费模型
+
+**目的**：让用户知道快捷接入会自动从内置免费模型清单中匹配并预选账户可用的模型，无需手填接口地址和模型 ID。
+
+**变更**：更新 `src/components/AiModelSettings.vue`、`src/composables/useNewcomerTour.ts` 和 `README.md`。仍需用户确认并保存，转换前仍需核对官网价格，接入逻辑不变。
+
+**验证**：在本地浏览器打开「设置 → AI 模型配置」，确认快捷接入卡片显示新文案。
 
 ## 2026-12-01 · 添加功能 · Windows 侧 macOS 产物静态检查器
 

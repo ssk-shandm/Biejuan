@@ -107,7 +107,8 @@ export function inspectBank(content: string, name: string, options: BankInspecti
           subIds.add(id)
           let type = '文本题'
           try { type = sub.type === '文本题' || sub.type == null ? '文本题' : normalizeQuestionType(sub.type) } catch { issue(label, field + 'type', '未知子题类型', '使用 single、multiple、fill 或 文本题') }
-          if (!['文本题', '单选题', '多选题', '填空题'].includes(type)) issue(label, field + 'type', '当前不支持此子题类型', '改为文本题或支持的选择/填空子题')
+          // 子题的 JSON Schema / AI 转换允许简答、程序分析和编程；加载时它们统一按文本题展示和作答。
+          if (!['文本题', '单选题', '多选题', '填空题', '简答题', '程序分析题', '编程题'].includes(type)) issue(label, field + 'type', `当前不支持此子题类型：${String(sub.type ?? '').trim() || '(空)'}`, '子题支持文本题、单选题、多选题、填空题、简答题、程序分析题和编程题')
           validateAnswer(sub, type, field)
         })
       }
