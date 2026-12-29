@@ -16,7 +16,7 @@
 - 版本号同步为 v0.2.10（`package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src-tauri/tauri.conf.json`、`src/config/appInfo.ts`）；新增 `docs/RELEASE_NOTES_v0.2.10.md`，更新 `README.md` 与 `docs/TAURI_GUIDE.md` 版本入口与英文安装包命名规范（`Biejuan-<版本>-x64-setup.exe` / `Biejuan-<版本>-macos-universal.dmg`）。
 - 汇总新增功能：新手教程页快速问题反馈卡片（`QuickFeedbackCard.vue`、`feedbackService.ts`、默认接入 `https://ssk-shandm.pages.dev/api/biejuan-feedback`、多层防刷限流与日志脱敏、GitHub 预填与复制兜底）、`services/feedback-relay/` 中继源码及 `scripts/test-feedback.mjs` 回归测试。
 
-**验证**：待本轮全量验证、Windows NSIS 打包及 macOS CI 验收完成后补记。
+**验证**：`npm run check:macos` 16 项通过；`npm run verify` 通过（配置检查、lint、类型检查及 214 项前端/数据测试）；`cargo test` 20 项通过；`npm run build`、`npm run tauri:build -- --bundles nsis`、`npm run release:check` 通过并产出 `Biejuan-0.2.10-x64-setup.exe`。线上中继 `https://ssk-shandm.pages.dev/api/biejuan-feedback?action=challenge` 实测正常返回签名 Challenge。已推送 main（`a75e5c6`）、`v0.2.10` 标签与 GitHub Release；macOS Build 工作流（run 52509457873）通过 `.app` / `.dmg` 自动验收（24 项 0 失败）与 Windows 侧 `npm run inspect:macos` 静态复验，并以英文文件名 `Biejuan-0.2.10-macos-universal.dmg` 发布。
 
 ## 2026-12-29 · 项目迭代 · 准备并发布 v0.2.9
 
