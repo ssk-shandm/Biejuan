@@ -42,8 +42,8 @@
 
 - `npm run check:macos`：16 项静态预检通过。
 - `npm run verify`：配置检查（13 个 JSON 文件、4 个 Prompt）、lint、类型检查及 198 项前端/数据测试通过；`cargo test` 20 项通过。
-- `npm run build`、`npm run tauri:build -- --bundles nsis` 与 `npm run release:check` 结果将在构建完成后同步记录。
-- macOS 通用包将在打标触发 GitHub Actions `macOS Build` 工作流后补记实际运行链接与复验结果。
+- `npm run build`、`npm run tauri:build -- --bundles nsis` 和 `npm run release:check` 通过；Windows x64 NSIS 安装包构建成功。
+- macOS 通用包由 [macOS Build 工作流](https://github.com/ssk-shandm/Biejuan/actions/runs/52495883181) 构建，`.app` / `.dmg` 自动验收（24 项 0 失败，含 Apple Silicon 与 Intel 架构、8 秒启动冒烟）与 Windows 侧 `npm run inspect:macos` 静态复验通过。
 - 尚未在最终安装包上执行人工安装与覆盖升级验收。
 
 ## 安装与注意事项

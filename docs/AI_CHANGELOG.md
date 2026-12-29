@@ -16,7 +16,7 @@
 - 版本号同步为 v0.2.9（`package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src-tauri/tauri.conf.json`、`src/config/appInfo.ts`）；新增 `docs/RELEASE_NOTES_v0.2.9.md`，更新 `README.md` 与 `docs/TAURI_GUIDE.md` 版本入口。
 - 汇总本轮已完成改动：前后端模块化重构（`useQuiz.ts`、`quizStore.ts`、`AiDocumentConverter.vue`、`questionBankConverter.ts`、`SettingsPage.vue`、`AiModelSettings.vue`、`QuestionDisplay.vue` 与 `src-tauri/src/lib.rs` 拆分，统一 `runtimeEnv.ts` / `storageKeys.ts`，清理 `wrongNotebooksApi()`、`App.vue` 死样式及 `start-test.bat`）；AI 文档转换流水线与 4+1 套 Prompt 升级；转换任务后台保活与终端取消入口；做题/专项模式「导出错题」显示条件与导出范围修复；硅基流动 API Key 规则兼容与 `llmFetch` 统一。
 
-**验证**：待本轮全量验证、Windows NSIS 打包及 macOS CI 验收完成后补记。
+**验证**：`npm run check:macos` 16 项通过；`npm run verify` 通过（配置检查、lint、类型检查及 198 项前端/数据测试）；`cargo test` 20 项通过；`npm run build`、`npm run tauri:build -- --bundles nsis`、`npm run release:check` 通过并生成 Windows x64 NSIS 安装包。已推送 main（`2aa66d9`）、`v0.2.9` 标签与 GitHub Release；macOS Build 工作流（run 52495883181）通过 `.app` / `.dmg` 自动验收（24 项 0 失败）与 Windows 侧 `npm run inspect:macos` 静态复验。
 
 ## 2026-12-28 · 项目迭代 · 准备并发布 v0.2.8
 
