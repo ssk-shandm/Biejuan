@@ -1,35 +1,29 @@
-import { ref, shallowRef, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
-import type { Question, UserAnswer, AppMode, SubAnswer, SubQuestion } from '../types'
-import { stripMarkdown } from '../utils/markdown'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import type { AppMode, Question, SubAnswer, UserAnswer } from '../types'
 import { persistLearningState } from '../services/learningPersistence'
-import { bankIssueReport, inspectBank } from '../utils/bankImport'
-import { normalizeQuestionBank } from '../utils/questionSchema'
+import { GENERATED_BANKS_CHANGED } from '../services/generatedBankStorage'
+import { PUBLIC_BANKS_CHANGED } from '../services/publicBankWriter'
 import { useQuizStore } from '../stores/quizStore'
+import { saveExportBlob } from '../services/fileService'
 import { showToast, showConfirm } from './useToast'
-import { isJsonFile, readImportedText } from '../services/fileService'
-import { GENERATED_BANK_PREFIX, GENERATED_BANKS_CHANGED, listGeneratedBanks, readGeneratedBank } from '../services/generatedBankStorage'
-import { listPublicBanks, readPublicBank } from '../services/publicBankStorage'
-import { PUBLIC_BANKS_CHANGED, migrateGeneratedBanksToPublic, savePublicBank } from '../services/publicBankWriter'
+import { ENDORSE_SESSION_PREFIX, EXAM_SESSION_PREFIX, LAST_BANK_KEY, SPECIALIZE_SESSION_PREFIX } from '../constants/storageKeys'
+import type { AnswerSheetEntry } from '../utils/quizGrading'
+import { checkAnswer, checkSubAnswer, gradeExamQuestions, isAutoSubmitQuestion } from '../utils/quizGrading'
+import {
+  buildPracticeSessionKey,
+  buildShufflePrefKey,
+  buildSpecializeSessionKey,
+  buildWrongSessionKey,
+  restoreSessionFromStorage,
+  restoreWrongSessionWithLegacyMigration,
+  saveBrowserSession as saveBrowserSessionToStorage,
+} from '../utils/quizSessionStorage'
+import { banks, useBankCatalog } from './useBankCatalog'
+import { useWrongImportDialog } from './useWrongImportDialog'
 
-export interface BankEntry {
-  name: string
-  file: string
-  /** 是否为用户从外部导入的题库 */
-  imported?: boolean
-  /** 桌面端扫描结果：是否允许从当前存储目录删除 JSON 文件 */
-  deletable?: boolean
-}
-
-export type AnswerSheetEntry = {
-  userAnswer: UserAnswer
-  isCorrect: boolean | null
-  showResult?: boolean
-  subAnswers?: Map<number, SubAnswer>
-  subDrafts?: Record<number, string>
-}
-
-/** 所有题库（启动时从 banks.json 动态加载） */
-export const banks = ref<BankEntry[]>([])
+export type { BankEntry } from './useBankCatalog'
+export type { AnswerSheetEntry }
+export { banks }
 
 const QUESTION_TYPES: Question['type'][] = [
   '单选题',
@@ -43,6 +37,8 @@ const QUESTION_TYPES: Question['type'][] = [
   '综合应用题',
 ]
 
+const QUIZ_MODES = ['practice', 'exam', 'endorse', 'wrong', 'specialize'] as const
+
 function shuffleArray<T>(array: T[]): T[] {
   for (let i = array.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1))
@@ -51,164 +47,131 @@ function shuffleArray<T>(array: T[]): T[] {
   return array
 }
 
+function getQuestionsByTypes(types: string[], source: Question[]): Question[] {
+  const selected = new Set(types)
+  return source.filter((question) => selected.has(question.type))
+}
 
 export function useQuiz() {
   const quizStore = useQuizStore()
 
   // ── 核心状态 ──
-  const isLoading = ref(true)
-  const isRefreshingBanks = ref(false)
-  let refreshPromise: Promise<void> | null = null
-  const questions = shallowRef<Question[]>([])
   const shuffledQuestions = shallowRef<Question[]>([])
   const currentQuestionIndex = ref(0)
   const score = ref(0)
   const appMode = ref<AppMode>('start')
   const answerSheet = ref(new Map<number, AnswerSheetEntry>())
   const renderError = ref('')
-
-  const currentBankFile = ref('')
-  // 记住上次选择的题库
-  const LAST_BANK_KEY = 'lastBank'
-  const availableQuestionTypes = ref<string[]>([])
   const specializeTypes = ref<string[]>([])
   const shuffleEnabled = ref(false)
   const wrongDisplayEntryIds = ref<number[]>([])
 
-  // ── 导入的外部题库 ──
-  const generatedBanks = ref<BankEntry[]>([])
-  const allBanks = computed(() => [...banks.value, ...generatedBanks.value])
-  /** 缓存已导入的题库内容，以便切换题库时重新加载 */
-  const importedCache = new Map<string, Question[]>()
+  const {
+    isLoading, isRefreshingBanks, questions, currentBankFile, availableQuestionTypes,
+    allBanks, refreshBanks, loadQuestions, handlePublicBankChange, handleGeneratedBankChange,
+    importExternalBank, handleExternalBankFileImport,
+  } = useBankCatalog({
+    onBankRefreshed: () => {
+      shuffledQuestions.value = []
+      answerSheet.value.clear()
+      currentQuestionIndex.value = 0
+    },
+  })
+
+  const {
+    fileInput, pendingImportQuestions, showImportDialog, importDialogNewNotebookName,
+    importDialogChoice, importDialogTargetNotebook, canConfirmImport,
+    importWrongQuestions, handleFileImport, confirmImportToNew, confirmImportToExisting,
+    doConfirmImport, cancelImport,
+  } = useWrongImportDialog(currentBankFile)
 
   // ── 计算属性 ──
-  const practiceStateKey = computed(() => `practice_session_${currentBankFile.value}`)
-  const wrongStateKey = computed(() => {
-    const notebookId = quizStore.getActiveNotebook(currentBankFile.value)?.id
-    return `wrong_session_${currentBankFile.value}${notebookId ? `_${notebookId}` : ''}`
-  })
-  const shufflePrefKey = computed(() => `practice_shuffle_pref_${currentBankFile.value}`)
+  const practiceStateKey = computed(() => buildPracticeSessionKey(currentBankFile.value))
+  const wrongStateKey = computed(() => buildWrongSessionKey(currentBankFile.value, quizStore.getActiveNotebook(currentBankFile.value)?.id))
+  const shufflePrefKey = computed(() => buildShufflePrefKey(currentBankFile.value))
   const totalQuestions = computed(() => shuffledQuestions.value.length)
   const wrongCount = computed(() => quizStore.wrongEntries.filter((e) => e.bankFile === currentBankFile.value).length)
 
+  /** 收集当前答题会话里答错（含复合题子题答错）和标记蒙对的题号。 */
+  function collectSessionWrongNumbers(): Set<number> {
+    const numbers = new Set<number>()
+    const bankFile = currentBankFile.value
+    for (const q of shuffledQuestions.value) {
+      const entry = answerSheet.value.get(q.number)
+      if (entry?.isCorrect === false) numbers.add(q.number)
+      if (entry?.subAnswers) {
+        for (const sub of entry.subAnswers.values()) {
+          if (sub.isCorrect === false) {
+            numbers.add(q.number)
+            break
+          }
+        }
+      }
+      if (quizStore.isGuessedRight(q.number, bankFile)) numbers.add(q.number)
+    }
+    return numbers
+  }
+
+  /** 当前题库显式活跃错题本的题号集合；无显式活跃标记时返回空集（不 fallback 到历史错题本）。 */
+  function collectActiveNotebookWrongNumbers(): Set<number> {
+    const bankFile = currentBankFile.value
+    const activeId = quizStore.activeNotebookByBank[bankFile]
+    if (!activeId) return new Set()
+    return new Set(
+      quizStore.wrongEntries
+        .filter((e) => e.notebookId === activeId && e.bankFile === bankFile)
+        .map((e) => e.questionNumber),
+    )
+  }
+
+  /** 非错题模式下可导出的错题题号：当前会话错题/蒙对题 ∪ 显式活跃错题本。 */
+  function collectExportableWrongNumbers(): Set<number> {
+    const numbers = collectSessionWrongNumbers()
+    for (const number of collectActiveNotebookWrongNumbers()) numbers.add(number)
+    return numbers
+  }
+
+  const exportableWrongCount = computed(() => {
+    if (appMode.value === 'wrong') {
+      return quizStore.getWrongEntriesByBank(currentBankFile.value).length
+    }
+    if (appMode.value === 'practice' || appMode.value === 'specialize' || appMode.value === 'exam') {
+      return collectExportableWrongNumbers().size
+    }
+    return 0
+  })
+
   // ── helpers ──
-  function getQuestionsByTypes(types: string[], source: Question[]): Question[] {
-    const selected = new Set(types)
-    return source.filter((question) => selected.has(question.type))
+  const blockedSessions = new Set<string>()
+  let sessionSaveTimer: ReturnType<typeof setTimeout> | null = null
+
+  function restoreOrBuild(key: string, buildFn: () => Question[]): Question[] {
+    const restored = restoreSessionFromStorage({
+      storageKey: key,
+      questions: questions.value,
+      buildFallback: buildFn,
+      blockedSessions,
+    })
+    answerSheet.value = restored.answerSheet
+    currentQuestionIndex.value = restored.currentQuestionIndex
+    if (restored.corrupted) {
+      showToast('练习进度损坏，原数据已保留；当前可临时练习，请导出备份或明确重置后再保存。')
+    }
+    return restored.questions
   }
 
-  const QUIZ_MODES = ['practice', 'exam', 'endorse', 'wrong', 'specialize'] as const
-
-  // ── 题库清单加载 ──
-  async function loadBanks() {
-    const warnings: string[] = []
-    try {
-      warnings.push(...await migrateGeneratedBanksToPublic())
-    } catch (error) {
-      console.error('迁移本地题库失败:', error)
-    }
-    let discoveredBanks: BankEntry[] | null = null
-    try {
-      discoveredBanks = await listPublicBanks()
-    } catch (error) {
-      warnings.push(`无法扫描题库目录：${error instanceof Error ? error.message : String(error)}`)
-    }
-    const validBanks: BankEntry[] = []
-    const invalidBanks: string[] = []
-    const freshCache = new Map<string, Question[]>()
-    for (const bank of discoveredBanks ?? []) {
-      try {
-        freshCache.set(bank.file, await readPublicBank(bank.file, bank.name))
-        validBanks.push(bank)
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error)
-        invalidBanks.push(`${bank.file.split('/').pop()}：${reason}`)
-      }
-    }
-    if (discoveredBanks !== null) {
-      for (const file of importedCache.keys()) {
-        if (!file.startsWith(GENERATED_BANK_PREFIX)) importedCache.delete(file)
-      }
-      for (const [file, questions] of freshCache) importedCache.set(file, questions)
-      banks.value = validBanks
-    }
-    try {
-      generatedBanks.value = await listGeneratedBanks()
-    } catch (e) {
-      console.error('load generated banks failed:', e)
-      warnings.push('加载应用内题库失败，请重启应用后重试。')
-    }
-    const preferred = currentBankFile.value || localStorage.getItem(LAST_BANK_KEY)
-    currentBankFile.value = allBanks.value.find((bank) => bank.file === preferred)?.file
-      ?? allBanks.value[0]?.file ?? ''
-    if (currentBankFile.value) localStorage.setItem(LAST_BANK_KEY, currentBankFile.value)
-    else localStorage.removeItem(LAST_BANK_KEY)
-    if (invalidBanks.length > 0) {
-      const details = invalidBanks.slice(0, 4).join('\n')
-      const suffix = invalidBanks.length > 4 ? `\n另有 ${invalidBanks.length - 4} 个文件未显示。` : ''
-      warnings.push(`发现 ${invalidBanks.length} 个无效题库，已跳过：\n${details}${suffix}`)
-    }
-    return warnings
-  }
-
-  function refreshBanks(): Promise<void> {
-    if (refreshPromise) return refreshPromise
-    refreshPromise = performBankRefresh().finally(() => { refreshPromise = null })
-    return refreshPromise
-  }
-
-  async function performBankRefresh() {
-    isRefreshingBanks.value = true
-    const previousBankFile = currentBankFile.value
-    let warnings: string[] = []
-    try {
-      warnings = await loadBanks()
-      if (currentBankFile.value) await loadQuestions(currentBankFile.value, false)
-      else {
-        questions.value = []
-        availableQuestionTypes.value = []
-      }
-      if (!currentBankFile.value || previousBankFile !== currentBankFile.value) {
-        shuffledQuestions.value = []
-        answerSheet.value.clear()
-        currentQuestionIndex.value = 0
-      }
-    } catch (error) {
-      console.error('刷新题库失败:', error)
-      warnings.push(`刷新题库失败：${error instanceof Error ? error.message : String(error)}`)
-    } finally {
-      isRefreshingBanks.value = false
-      isLoading.value = false
-    }
-    await nextTick()
-    if (warnings.length > 0) void showToast(warnings.join('\n\n'))
-  }
-
-  // ── 题库加载 ──
-  async function loadQuestions(fileName: string = currentBankFile.value, showLoading = true) {
-    if (showLoading) isLoading.value = true
-    try {
-      // 优先从已导入的缓存中加载
-      const cached = importedCache.get(fileName)
-      if (cached) {
-        questions.value = cached
-      } else if (fileName.startsWith(GENERATED_BANK_PREFIX)) {
-        questions.value = normalizeQuestionBank(await readGeneratedBank(fileName), fileName)
-      } else {
-        questions.value = await readPublicBank(fileName)
-      }
-      const types = new Set(questions.value.map((q) => q.type))
-      availableQuestionTypes.value = [...types].sort()
-      currentBankFile.value = fileName
-      importedCache.set(fileName, questions.value)
-    } catch (e) {
-      questions.value = []
-      availableQuestionTypes.value = []
-      console.error('加载题目失败:', e)
-      showToast(`加载题库失败 (${fileName})，请检查文件是否存在。`)
-    } finally {
-      if (showLoading) isLoading.value = false
-    }
+  function saveBrowserSession() {
+    const error = saveBrowserSessionToStorage({
+      mode: appMode.value,
+      bankFile: currentBankFile.value,
+      notebookId: appMode.value === 'wrong' ? quizStore.getActiveNotebook(currentBankFile.value)?.id : undefined,
+      specializeTypes: specializeTypes.value,
+      answerSheet: answerSheet.value,
+      currentQuestionIndex: currentQuestionIndex.value,
+      shuffledQuestions: shuffledQuestions.value,
+      blockedSessions,
+    })
+    if (error) showToast(error)
   }
 
   // ── 模式切换 ──
@@ -294,42 +257,20 @@ export function useQuiz() {
         wrongDisplayEntryIds.value = []
       }
       // 恢复错题模式的答题记录
-      const legacyKey = `wrong_session_${currentBankFile.value}`
-      let wrongRaw = localStorage.getItem(wrongStateKey.value)
-      // The old bank-wide session belongs only to the first notebook opened after migration.
-      if (!wrongRaw && wrongStateKey.value !== legacyKey) {
-        wrongRaw = localStorage.getItem(legacyKey)
-        if (wrongRaw) {
-          try {
-            localStorage.setItem(wrongStateKey.value, wrongRaw)
-            localStorage.removeItem(legacyKey)
-          } catch { showToast('错题进度迁移保存失败，原进度已保留，请检查存储空间。') }
-        }
-      }
-      if (wrongRaw) {
-        try {
-          const wrongState = JSON.parse(wrongRaw)
-          if (wrongState.answers && Array.isArray(wrongState.answers)) {
-            const restored = deserializeAnswerSheet(wrongState.answers)
-            const validNumbers = new Set(temp.map((q) => q.number))
-            for (const [num, entry] of restored) {
-              if (validNumbers.has(num)) {
-                answerSheet.value.set(num, entry)
-              }
-            }
-          }
-          if (typeof wrongState.currentIndex === 'number') {
-            currentQuestionIndex.value = wrongState.currentIndex
-          }
-        } catch {
-          blockedSessions.add(wrongStateKey.value)
-          showToast('错题练习进度损坏，原数据已保留；请明确清空答题记录后再保存新进度。')
-        }
-      }
+      const restored = restoreWrongSessionWithLegacyMigration({
+        bankFile: currentBankFile.value,
+        notebookId: quizStore.getActiveNotebook(currentBankFile.value)?.id,
+        questions: temp,
+        blockedSessions,
+      })
+      if (restored.migrationFailed) showToast('错题进度迁移保存失败，原进度已保留，请检查存储空间。')
+      if (restored.corrupted) showToast('错题练习进度损坏，原数据已保留；请明确清空答题记录后再保存新进度。')
+      answerSheet.value = restored.answerSheet
+      currentQuestionIndex.value = restored.currentQuestionIndex
     } else if (mode === 'specialize') {
       if (specializeTypes.value.length === 0 && !pushState) {
         const saved = Object.keys(localStorage).filter((k) =>
-          k.startsWith(`specialize_session_${currentBankFile.value}_`),
+          k.startsWith(`${SPECIALIZE_SESSION_PREFIX}${currentBankFile.value}_`),
         )
         if (saved.length > 0) {
           specializeTypes.value = availableQuestionTypes.value.length > 0
@@ -337,14 +278,14 @@ export function useQuiz() {
             : [...QUESTION_TYPES]
         }
       }
-      const key = `specialize_session_${currentBankFile.value}_${[...specializeTypes.value].sort().join('_')}`
+      const key = buildSpecializeSessionKey(currentBankFile.value, specializeTypes.value)
       temp = restoreOrBuild(key, () =>
         shuffleEnabled.value
           ? shuffleArray(getQuestionsByTypes(specializeTypes.value, questions.value))
           : getQuestionsByTypes(specializeTypes.value, [...questions.value]).sort((a, b) => a.number - b.number),
       )
     } else {
-      temp = restoreOrBuild(mode + '_session_' + currentBankFile.value, () => {
+      temp = restoreOrBuild((mode === 'exam' ? EXAM_SESSION_PREFIX : ENDORSE_SESSION_PREFIX) + currentBankFile.value, () => {
         const selected = shuffleArray([...questions.value])
         return mode === 'exam' ? selected.slice(0, 60) : selected
       })
@@ -365,101 +306,7 @@ export function useQuiz() {
     nextTick(() => window.scrollTo(0, 0))
   }
 
-  /** 尝试从 localStorage 恢复 session，失败则调用 buildFn 新建 */
-  function restoreOrBuild(key: string, buildFn: () => Question[]): Question[] {
-    const raw = localStorage.getItem(key)
-    if (!raw) {
-      answerSheet.value.clear()
-      currentQuestionIndex.value = 0
-      return buildFn()
-    }
-    try {
-      const state = JSON.parse(raw)
-      if (state.schemaVersion !== undefined && state.schemaVersion !== 2) throw new Error('不支持的进度版本')
-      if (!Array.isArray(state.answers) || !Array.isArray(state.order)) throw new Error('进度结构错误')
-      answerSheet.value = state.answers ? deserializeAnswerSheet(state.answers) : new Map()
-      if (state.order && Array.isArray(state.order)) {
-        const qMap = new Map(questions.value.map((q) => [q.number, q]))
-        const qs = state.order
-          .map((n: number) => qMap.get(n))
-          .filter(Boolean) as Question[]
-        if (qs.length > 0) {
-          const validNumbers = new Set(qs.map(question => question.number))
-          answerSheet.value = new Map([...answerSheet.value].filter(([number]) => validNumbers.has(number)))
-          currentQuestionIndex.value = typeof state.currentIndex === 'number' ? state.currentIndex : 0
-          return qs
-        }
-      }
-      answerSheet.value.clear()
-      currentQuestionIndex.value = 0
-      return buildFn()
-    } catch {
-      blockedSessions.add(key)
-      showToast('练习进度损坏，原数据已保留；当前可临时练习，请导出备份或明确重置后再保存。')
-      answerSheet.value.clear()
-      currentQuestionIndex.value = 0
-      return buildFn()
-    }
-  }
-
   // ── session 持久化（debounced，避免每次按键都序列化整个 Map）──
-  // subAnswers 是 Map<number, SubAnswer>，JSON.stringify 会丢失，需手动转数组
-  type SerializedAnswerSheetEntry = Omit<AnswerSheetEntry, 'subAnswers'> & {
-    subAnswers?: [number, SubAnswer][] | Record<string, SubAnswer>
-  }
-
-  function serializeAnswerSheet(sheet: Map<number, AnswerSheetEntry>): [number, SerializedAnswerSheetEntry][] {
-    return Array.from(sheet.entries()).map(([number, entry]) => {
-      const { subAnswers, ...rest } = entry
-      return [number, subAnswers instanceof Map
-        ? { ...rest, subAnswers: Array.from(subAnswers.entries()) }
-        : rest]
-    })
-  }
-
-  function deserializeAnswerSheet(raw: [number, SerializedAnswerSheetEntry][]): Map<number, AnswerSheetEntry> {
-    const map = new Map<number, AnswerSheetEntry>()
-    for (const [number, entry] of raw) {
-      if (Array.isArray(entry.subAnswers)) {
-        map.set(number, { ...entry, subAnswers: new Map(entry.subAnswers) })
-      } else if (entry.subAnswers && typeof entry.subAnswers === 'object') {
-        const pairs = Object.entries(entry.subAnswers).map(([key, value]) => [Number(key), value] as const)
-        map.set(number, { ...entry, subAnswers: new Map(pairs) })
-      } else {
-        map.set(number, {
-          userAnswer: entry.userAnswer,
-          isCorrect: entry.isCorrect,
-          showResult: entry.showResult,
-          subDrafts: entry.subDrafts,
-        })
-      }
-    }
-    return map
-  }
-
-  const blockedSessions = new Set<string>()
-  let sessionSaveTimer: ReturnType<typeof setTimeout> | null = null
-  function sessionKey() {
-    const mode = appMode.value
-    if (mode === 'practice') return practiceStateKey.value
-    if (mode === 'wrong') return wrongStateKey.value
-    if (mode === 'specialize') return 'specialize_session_' + currentBankFile.value + '_' + [...specializeTypes.value].sort().join('_')
-    if (mode === 'exam' || mode === 'endorse') return mode + '_session_' + currentBankFile.value
-    return null
-  }
-  function saveBrowserSession() {
-    const key = sessionKey()
-    if (!key || blockedSessions.has(key) || localStorage.getItem('exam-restore-pending')) return
-    try {
-      localStorage.setItem(key, JSON.stringify({
-        schemaVersion: 2, appVersion: '0.2.0', savedAt: Date.now(),
-        bankFile: currentBankFile.value,
-        answers: serializeAnswerSheet(answerSheet.value),
-        currentIndex: currentQuestionIndex.value,
-        order: appMode.value === 'wrong' ? [] : shuffledQuestions.value.map(q => q.number),
-      }))
-    } catch (error) { showToast('练习进度保存失败，请检查存储空间并及时备份：' + String(error)) }
-  }
   function scheduleSessionSave() {
     saveBrowserSession()
     if (sessionSaveTimer) clearTimeout(sessionSaveTimer)
@@ -514,29 +361,10 @@ export function useQuiz() {
   )
 
   // ── 答案判分 ──
-  function checkAnswer(q: Question, ua: UserAnswer): boolean {
-    if (!ua || (Array.isArray(ua) && ua.length === 0)) return false
-    let correct = q.answer
-    let user = Array.isArray(ua) ? (ua as string[]).join('') : String(ua)
-    if (q.answerFormat === 'markdown') { correct = stripMarkdown(correct); user = stripMarkdown(user) }
-    switch (q.type) {
-      case '多选题': return [...(Array.isArray(ua) ? ua : String(ua).split(''))].sort().join('') === q.answer.split('').sort().join('')
-      case '填空题':
-        if (q.answerDetail?.accepts?.length) {
-          const trimmed = user.trim().toLowerCase()
-          return q.answerDetail.accepts.some(answer => (q.answerFormat === 'markdown' ? stripMarkdown(answer) : answer).trim().toLowerCase() === trimmed)
-        }
-        return user.trim().toLowerCase() === correct.trim().toLowerCase()
-      case '程序分析题': return user.trim() === correct.trim()
-      default: return user.trim() === correct.trim()
-    }
-  }
-
   function handleAnswerUpdate(answer: UserAnswer, q: Question) {
     if (appMode.value === 'endorse') return
     const n = q.number
-    const isAuto = ['practice', 'wrong', 'specialize'].includes(appMode.value) &&
-      !['填空题', '程序分析题', '简答题', '编程题', '综合题', '综合应用题'].includes(q.type)
+    const isAuto = isAutoSubmitQuestion(appMode.value, q)
     if (isAuto) {
       answerSheet.value.set(n, { userAnswer: answer, isCorrect: checkAnswer(q, answer), showResult: true })
     } else {
@@ -556,28 +384,6 @@ export function useQuiz() {
     const isShort = q.type === '简答题'
     answerSheet.value.set(q.number, { userAnswer: ans, isCorrect: isShort ? null : checkAnswer(q, ans), showResult: true })
     scheduleSessionSave()
-  }
-
-  // ── 子题判分（根据子题类型） ──
-  function checkSubAnswer(sub: SubQuestion, ua: string): boolean {
-    const correct = sub.answerFormat === 'markdown' ? stripMarkdown(sub.answer) : sub.answer
-    const user = sub.answerFormat === 'markdown' ? stripMarkdown(ua) : ua
-    if (!ua || !ua.trim()) return false
-    const subType = sub.type || '文本题'
-    switch (subType) {
-      case '单选题':
-        return ua.trim().toUpperCase() === sub.answer.trim().toUpperCase()
-      case '多选题':
-        return ua.split('').sort().join('') === sub.answer.split('').sort().join('')
-      case '填空题':
-        if (sub.answerDetail?.accepts?.length) {
-          const trimmed = user.trim().toLowerCase()
-          return sub.answerDetail.accepts.some(answer => (sub.answerFormat === 'markdown' ? stripMarkdown(answer) : answer).trim().toLowerCase() === trimmed)
-        }
-        return user.trim().toLowerCase() === correct.trim().toLowerCase()
-      default: // 文本题
-        return user.trim().toLowerCase() === correct.trim().toLowerCase() && user.trim() !== ''
-    }
   }
 
   function handleCompoundSubmit(q: Question, subs: Map<number, SubAnswer>) {
@@ -635,37 +441,8 @@ export function useQuiz() {
 
   function submitExam() {
     if (appMode.value !== 'exam') return
-    let final = 0
-    for (const q of shuffledQuestions.value) {
-      const entry = answerSheet.value.get(q.number)
-      if (q.subQuestions?.length) {
-        const sa = new Map(entry?.subAnswers)
-        for (const sub of q.subQuestions) {
-          const draft = entry?.subDrafts?.[sub.id]
-          if (!sa.has(sub.id) && draft?.trim()) {
-            sa.set(sub.id, { userAnswer: draft, isCorrect: checkSubAnswer(sub, draft) })
-          }
-        }
-        let cc = 0
-        if (sa) for (const s of q.subQuestions) { if (sa.get(s.id)?.isCorrect === true) cc++ }
-        if (!sa || sa.size === 0) {
-          const ok = checkAnswer(q, entry?.userAnswer ?? null)
-          answerSheet.value.set(q.number, { userAnswer: entry?.userAnswer ?? null, isCorrect: ok, showResult: true })
-          if (ok) final++
-        } else {
-          answerSheet.value.set(q.number, { userAnswer: entry?.userAnswer ?? `复合题: ${cc}/${q.subQuestions.length} 正确`, isCorrect: cc === q.subQuestions.length, showResult: true, subAnswers: sa })
-          if (cc === q.subQuestions.length) final++
-        }
-      } else {
-        // 简答题不评判，不纳入分数
-        const isShort = q.type === '简答题'
-        const ok = isShort ? null : checkAnswer(q, entry?.userAnswer ?? null)
-        answerSheet.value.set(q.number, { userAnswer: entry?.userAnswer ?? null, isCorrect: ok, showResult: true })
-        if (ok === true) final++
-      }
-    }
-    score.value = final
-    localStorage.removeItem('exam_session_' + currentBankFile.value)
+    score.value = gradeExamQuestions(shuffledQuestions.value, answerSheet.value)
+    localStorage.removeItem(EXAM_SESSION_PREFIX + currentBankFile.value)
     appMode.value = 'review'
     void persistLearningState().catch(() => {})
   }
@@ -707,7 +484,7 @@ export function useQuiz() {
     blockedSessions.delete(practiceStateKey.value)
     localStorage.removeItem(practiceStateKey.value)
     if (appMode.value === 'specialize') {
-      const key = `specialize_session_${currentBankFile.value}_${[...specializeTypes.value].sort().join('_')}`
+      const key = buildSpecializeSessionKey(currentBankFile.value, specializeTypes.value)
       blockedSessions.delete(key)
       localStorage.removeItem(key)
     }
@@ -826,146 +603,39 @@ export function useQuiz() {
     window.scrollTo(0, 0)
   }
 
-  function exportWrongQuestions() {
-    quizStore.exportWrongQuestions(questions.value, currentBankFile.value)
-  }
-
-  // ── 导入错题 ──
-  const fileInput = ref<HTMLInputElement | null>(null)
-  /** 待导入的错题文件内容缓存（processed file） */
-  const pendingImportQuestions = ref<Question[] | null>(null)
-
-  function importWrongQuestions() {
-    if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
-      void importWrongQuestionsFromNativePicker()
+  async function exportWrongQuestions() {
+    if (appMode.value === 'wrong' || appMode.value === 'wrong-manage') {
+      quizStore.exportWrongQuestions(questions.value, currentBankFile.value)
       return
     }
-    fileInput.value?.click()
-  }
-
-  async function importWrongQuestionsFromNativePicker() {
+    if (appMode.value !== 'practice' && appMode.value !== 'specialize' && appMode.value !== 'exam') {
+      quizStore.exportWrongQuestions(questions.value, currentBankFile.value)
+      return
+    }
+    const numbers = collectExportableWrongNumbers()
+    const wrongQuestions = questions.value.filter((q) => numbers.has(q.number))
+    if (wrongQuestions.length === 0) {
+      showToast('当前没有可导出的错题！')
+      return
+    }
+    const bankFile = currentBankFile.value
+    const activeId = quizStore.activeNotebookByBank[bankFile]
+    const activeNotebook = activeId
+      ? quizStore.notebooks.find((nb) => nb.id === activeId && nb.bankFile === bankFile)
+      : undefined
+    const bankName = allBanks.value.find((b) => b.file === bankFile)?.name
+      ?? bankFile.replace(/\.json$/i, '')
+    const baseName = activeNotebook?.name || bankName || '错题'
+    const fileName = baseName.replace(/[/\\?%*:|"<>]/g, '_') + '_错题.json'
     try {
-      const { open } = await import('@tauri-apps/plugin-dialog')
-      const { readTextFile } = await import('@tauri-apps/plugin-fs')
-      const selected = await open({ multiple: false, filters: [{ name: '错题 JSON', extensions: ['json'] }] })
-      if (!selected || Array.isArray(selected)) return
-      const content = await readTextFile(selected)
-      const fileName = selected.replace(/\\/g, '/').split('/').pop() ?? 'wrong-questions.json'
-      prepareWrongQuestionImport(content, fileName)
+      const saved = await saveExportBlob(
+        fileName,
+        new Blob([JSON.stringify(wrongQuestions, null, 2)], { type: 'application/json' }),
+      )
+      if (saved) showToast(`成功导出 ${wrongQuestions.length} 道错题！`)
     } catch (error) {
-      console.error('导入错题失败:', error)
-      showToast('导入错题失败：' + (error instanceof Error ? error.message : '未知错误'))
-    }
-  }
-
-  function prepareWrongQuestionImport(content: string, fileName: string) {
-    try {
-      const parsed = normalizeQuestionBank(JSON.parse(content), fileName)
-      pendingImportQuestions.value = parsed
-      importDialogNewNotebookName.value = fileName.replace(/\.json$/i, '')
-      showImportDialog.value = true
-    } catch (err) {
-      console.error('导入失败:', err)
-      showToast('导入失败，文件格式可能不正确。')
-    }
-  }
-
-  async function handleFileImport(event: Event) {
-    const inp = event.target as HTMLInputElement
-    const file = inp.files?.[0]
-    if (!file) { inp.value = ''; return }
-    if (!isJsonFile(file)) {
-      showToast('请选择一个有效的 JSON 文件')
-      inp.value = ''
-      return
-    }
-    try {
-      prepareWrongQuestionImport(await readImportedText(file), file.name)
-    } finally {
-      inp.value = ''
-    }
-  }
-
-  // ── 导入对话框状态 ──
-  const showImportDialog = ref(false)
-  const importDialogNewNotebookName = ref('')
-
-  function confirmImportToNew() {
-    const qs = pendingImportQuestions.value
-    if (!qs || qs.length === 0) return
-    const name = importDialogNewNotebookName.value.trim() || '导入错题 ' + new Date().toLocaleDateString()
-    quizStore.importToNewNotebook(name, currentBankFile.value, qs)
-    pendingImportQuestions.value = null
-    showImportDialog.value = false
-    importDialogNewNotebookName.value = ''
-    showToast(`成功导入 ${qs.length} 道错题到新错题本「${name}」！`)
-  }
-
-  function confirmImportToExisting(notebookId: string) {
-    const qs = pendingImportQuestions.value
-    if (!qs || qs.length === 0) return
-    quizStore.importToNotebook(notebookId, currentBankFile.value, qs)
-    const nb = quizStore.notebooks.find((n) => n.id === notebookId)
-    pendingImportQuestions.value = null
-    showImportDialog.value = false
-    showToast(`成功导入 ${qs.length} 道错题到「${nb?.name || notebookId}」！`)
-  }
-
-  function cancelImport() {
-    pendingImportQuestions.value = null
-    showImportDialog.value = false
-    importDialogNewNotebookName.value = ''
-  }
-
-  // ── 从文件导入外部题库 ──
-  let importingBank = false
-  async function persistImportedBank(content: string, name: string) {
-    if (importingBank) return
-    importingBank = true
-    try {
-      const preview = inspectBank(content, name)
-      if (preview.issues.length) throw new Error(bankIssueReport(preview))
-      const types = Object.entries(preview.types).map(([type, count]) => type + ' ' + count).join('、')
-      if (!await showConfirm('导入预览：' + name + '\n' + preview.questions.length + ' 道题 · ' + preview.imageCount + ' 张引用图片\n' + types + '\n图片须已在图库中或内嵌。确认保存？原文件不修改，同名不覆盖。')) return
-      await savePublicBank(name.replace(/\.json$/i, '') || 'Imported bank', 'import-' + crypto.randomUUID(), preview.content, [], true, 'import')
-    } finally { importingBank = false }
-  }
-
-  function handleExternalBankFileImport(event: Event) {
-    const input = event.target as HTMLInputElement
-    const file = input.files?.[0]
-    if (!file) { input.value = ''; return }
-    if (!isJsonFile(file)) {
-      showToast('请选择一个有效的 JSON 文件')
-      input.value = ''
-      return
-    }
-    void readImportedText(file)
-      .then((content) => persistImportedBank(content, file.name))
-      .catch((error) => {
-        console.error('导入题库失败:', error)
-        showToast('导入题库失败：' + (error instanceof Error ? error.message : '未知错误'))
-      })
-      .finally(() => { input.value = '' })
-  }
-
-  async function importExternalBank(): Promise<void> {
-    const isTauriEnv = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
-    if (!isTauriEnv) {
-      showToast('请使用应用内文件选择器导入 JSON 题库。')
-      return
-    }
-    try {
-      const { open } = await import('@tauri-apps/plugin-dialog')
-      const { readTextFile } = await import('@tauri-apps/plugin-fs')
-      const selected = await open({ multiple: false, filters: [{ name: '题库 JSON', extensions: ['json'] }] })
-      if (!selected || Array.isArray(selected)) return
-      const content = await readTextFile(selected)
-      const fileName = selected.replace(/\\/g, '/').split('/').pop() ?? 'unknown.json'
-      await persistImportedBank(content, fileName)
-    } catch (error) {
-      console.error('导入题库失败:', error)
-      showToast('导入题库失败：' + (error instanceof Error ? error.message : '未知错误'))
+      console.error('Wrong question export failed:', error)
+      showToast('导出错题失败，请重试')
     }
   }
 
@@ -997,42 +667,6 @@ export function useQuiz() {
     } else { appMode.value = 'start' }
   }
 
-  async function handleGeneratedBankChange(event: Event) {
-    try {
-      generatedBanks.value = await listGeneratedBanks()
-      const file = (event as CustomEvent<string>).detail
-      if (file) {
-        importedCache.delete(file)
-        await loadQuestions(file, false)
-        localStorage.setItem(LAST_BANK_KEY, file)
-      } else if (currentBankFile.value.startsWith(GENERATED_BANK_PREFIX) && !generatedBanks.value.some((bank) => bank.file === currentBankFile.value)) {
-        const fallback = allBanks.value[0]?.file ?? ''
-        currentBankFile.value = fallback
-        if (fallback) {
-          localStorage.setItem(LAST_BANK_KEY, fallback)
-          await loadQuestions(fallback, false)
-        } else {
-          localStorage.removeItem(LAST_BANK_KEY)
-          questions.value = []
-          availableQuestionTypes.value = []
-          isLoading.value = false
-        }
-      }
-    } catch (error) {
-      console.error('刷新本地题库失败:', error)
-      showToast('刷新本地题库失败，请重启应用后重试。')
-    }
-  }
-
-  async function handlePublicBankChange(event: Event) {
-    await refreshBanks()
-    const file = (event as CustomEvent<string>).detail
-    if (file && banks.value.some(bank => bank.file === file)) {
-      await loadQuestions(file, false)
-      localStorage.setItem(LAST_BANK_KEY, file)
-    }
-  }
-
   onMounted(async () => {
     window.addEventListener('pagehide', flushSessionSave)
     document.addEventListener('visibilitychange', saveWhenHidden)
@@ -1059,7 +693,7 @@ export function useQuiz() {
     currentBankFile, availableQuestionTypes, specializeTypes,
     shuffleEnabled, shufflePrefKey, wrongDisplayEntryIds, renderError, banks,
     // computed
-    totalQuestions, wrongCount, allBanks,
+    totalQuestions, wrongCount, exportableWrongCount, allBanks,
     // actions
     loadQuestions, refreshBanks, handleBankChange, handleBackToHome, handleStartGame, handleStartSpecialize,
     handleAnswerUpdate, handleSubmit, handleCompoundSubmit, handleSubSubmit, handleSubAnswerUpdate, submitExam,
@@ -1070,6 +704,7 @@ export function useQuiz() {
     fileInput,
     // notebook management
     showImportDialog, importDialogNewNotebookName, pendingImportQuestions,
+    importDialogChoice, importDialogTargetNotebook, canConfirmImport, doConfirmImport,
     confirmImportToNew, confirmImportToExisting, cancelImport,
   }
 }

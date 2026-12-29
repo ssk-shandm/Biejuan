@@ -27,7 +27,7 @@
 
     <!-- 考试 / 非上述模式：导出错题（有错题时显示） -->
     <button
-      v-if="mode !== 'wrong' && mode !== 'endorse' && wrongCount > 0"
+      v-if="mode !== 'wrong' && mode !== 'endorse' && (exportableWrongCount ?? wrongCount) > 0"
       @click="$emit('exportWrong')"
       class="toolbar-btn export"
     >
@@ -48,6 +48,8 @@ defineProps<{
   shuffleEnabled: boolean
   mode: string
   wrongCount: number
+  /** 非错题模式下可导出的错题数（当前会话错题 + 显式活跃错题本）；未传入时回退到 wrongCount */
+  exportableWrongCount?: number
   questionCount: number
   /** 当前活跃的错题本名称（wrong 模式显示） */
   notebookName?: string
@@ -139,10 +141,5 @@ defineEmits<{
 }
 .toolbar-btn.shuffle-toggle:hover {
   background-color: var(--color-bg-btn-purple-hover);
-}
-.no-questions-text {
-  text-align: center;
-  color: var(--color-text-muted);
-  padding: 40px;
 }
 </style>

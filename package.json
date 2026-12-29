@@ -1,6 +1,6 @@
 {
   "name": "aaa",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "private": true,
   "type": "module",
   "engines": {
@@ -73,7 +73,7 @@
     "vite-plugin-vue-devtools": "^8.0.3",
     "vue-tsc": "^3.1.1"
   },
-  "description": "鍒烽鍔╂墜 - Vue 3 + Tauri quiz application",
+  "description": "刷题助手 - Vue 3 + Tauri quiz application",
   "license": "MIT",
   "author": "ssk-shandm",
   "repository": {

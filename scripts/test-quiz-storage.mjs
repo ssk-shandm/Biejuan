@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
+import { loadSourceModule } from './lib/ts-loader.mjs'
 
 const require = createRequire(import.meta.url)
 const vue = require('vue')
@@ -83,8 +84,18 @@ function loadStore(t, { local = storage(), desktop = false, file = {}, source } 
       },
     },
   }
+  const window = {
+    ...(desktop ? { __TAURI_INTERNALS__: {} } : {}),
+    addEventListener: (type, listener) => events.set(type, listener),
+    removeEventListener: type => events.delete(type),
+  }
   function load(path) {
     if (imports[path]) return imports[path]
+    if (path === '../utils/runtimeEnv') return loadSourceModule('src/utils/runtimeEnv.ts', { window })
+    if (path === '../constants/storageKeys') return loadSourceModule('src/constants/storageKeys.ts', { localStorage: local })
+    if (path === '../services/wrongNotebookStorage') {
+      return evaluate(readFileSync(new URL('../src/services/wrongNotebookStorage.ts', import.meta.url), 'utf8'))
+    }
     if (path !== '../utils/quizData') throw new Error('Unexpected import: ' + path)
     const url = new URL('../src/utils/quizData.ts', import.meta.url)
     if (!existsSync(url)) throw new Error('Missing quizData.ts')
@@ -98,11 +109,7 @@ function loadStore(t, { local = storage(), desktop = false, file = {}, source } 
       module, exports: module.exports, require: load, Error,
       console: { log() {}, warn() {}, error() {} },
       localStorage: local,
-      window: {
-        ...(desktop ? { __TAURI_INTERNALS__: {} } : {}),
-        addEventListener: (type, listener) => events.set(type, listener),
-        removeEventListener: type => events.delete(type),
-      },
+      window,
       document: { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} },
       setTimeout: callback => { timers.set(++timerId, callback); return timerId },
       clearTimeout: id => timers.delete(id),

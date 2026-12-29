@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { test } from 'node:test'
 import ts from 'typescript'
+import { loadSourceModule } from './lib/ts-loader.mjs'
 
 function deferred() {
   let resolve
@@ -14,6 +15,7 @@ function harness({ gate, failAt } = {}) {
   const calls = []
   let saves = 0
   let unsubscribed = 0
+  const window = { __TAURI_INTERNALS__: {} }
   async function step(name) {
     calls.push(name)
     if (name === failAt) throw new Error('failure at ' + name)
@@ -38,6 +40,7 @@ function harness({ gate, failAt } = {}) {
         return list
       },
     },
+    '../utils/runtimeEnv': loadSourceModule('src/utils/runtimeEnv.ts', { window }),
     '@tauri-apps/api/core': { invoke: async command => {
       if (command === 'get_app_version') return '0.2.0'
       if (command === 'download_and_install_update') return step('download')
@@ -59,7 +62,7 @@ function harness({ gate, failAt } = {}) {
   runInNewContext(ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, {
-    module, exports: module.exports, console, window: { __TAURI_INTERNALS__: {} },
+    module, exports: module.exports, console, window,
     require: name => {
       if (!(name in modules)) throw new Error('Unexpected import ' + name)
       return modules[name]

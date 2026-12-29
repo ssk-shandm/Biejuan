@@ -5,6 +5,16 @@ export const MANUAL_CONVERSION_EXAMPLE = [{
   content: '这里替换为原文题干', format: 'markdown',
   options: { A: '原文选项一', B: '原文选项二' }, answer: 'A',
   explanation: '这里只填写原文提供的解析；没有则省略此字段', explanationFormat: 'markdown',
+}, {
+  id: 'q-2', number: 2, type: 'compound',
+  content: '阅读材料，回答下列问题。', format: 'markdown',
+  scenario: '某系统采用 TCP 协议传输数据，建立连接需要三次握手。', scenarioFormat: 'markdown',
+  answer: '',
+  subQuestions: [
+    { id: 1, type: 'single', content: 'TCP 属于哪一层？', format: 'markdown', options: { A: '应用层', B: '传输层', C: '网络层', D: '链路层' }, answer: 'B' },
+    { id: 2, type: 'fill', content: 'TCP 建立连接需要______次握手。', format: 'markdown', answer: '3' },
+  ],
+  explanation: '（1）TCP 是传输层协议，选 B。\n（2）三次握手建立连接。', explanationFormat: 'markdown',
 }]
 
 /** Standalone instructions for a chat AI: no pipeline context or intermediate response contracts. */
@@ -12,7 +22,7 @@ export function buildManualConversionPrompt(loaded: Pick<LoadedLlmFramework, 'ou
   if (!loaded.outputSchema || loaded.outputSchema.type !== 'array' || !loaded.outputSchema.items) {
     throw new Error('题库 Schema 不完整，无法导出。')
   }
-  return `别卷 · 通用文档转题库 Prompt v2
+  return `别卷 · 通用文档转题库 Prompt v3
 
 ========== 使用说明（给使用者） ==========
 将本文件和资料交给能够读取该文件的聊天 AI。不需要在别卷配置 API。本文件不包含 API 密钥、连接配置或你的资料。
@@ -56,6 +66,10 @@ export function buildManualConversionPrompt(loaded: Pick<LoadedLlmFramework, 'ou
 - short-answer：问答、作文、翻译等，answer 保留原文提供的参考解答；不自行写新范文或新译文。
 - program-analysis / code：程序分析或编程，保留原代码、输入条件与解答格式。
 - 信息/段落匹配：可用 single，把可选段落按原字母写进 options，保留完整必要文章，answer 为段落键；不能只输出一句陈述和一个字母，让题目失去作答材料。
+- 防剧透：原文答案若嵌在题干括号或横线中（如「HTTP 默认端口是（ B ）。」「TCP 属于（ 传输 ）层」「（ √ ）栈是先进后出」），必须从 content 中抠除答案并还原为「（  ）」或「______」，只把答案放进 answer；判断题内嵌「√」「×」时 answer 用 true / false。
+- 多空填空：每个空位统一用 6 个连续下划线「______」标注，多空答案按空位顺序用中文分号「；」连接（如「栈；队列」），有等价答案时写入 answerDetail.accepts。
+- 同行横排选项（如「A. 甲   B. 乙   C. 丙   D. 丁」）须拆成标准 options 键值对象。
+- 复合题 subQuestions 的 type 仅允许 single、multiple、fill、short-answer、program-analysis、code，不得使用 true-false 或嵌套 compound。
 - 听力/视频等卷面只有选项：若后面的解析区提供真实提问或文字稿，合并原文信息；确实没有可读题干时在 content 如实说明「题干由音频/视频给出，资料未提供文字」，保留选项，不自造问题，不伪造已收听音频。
 - 公共材料下的多问：若小问有独立原题号和答案，优先拆成独立题并在 scenario 保留各题必要材料，便于逐题练习；只有原题本身是不可拆的大题才用 compound。compound 的 answer 可为空字符串，但每个小问必须有真实答案，解析放外层 explanation 并标注小问序号。不要仅因共用文章就把整节独立题合并成一题。
 

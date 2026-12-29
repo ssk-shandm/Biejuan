@@ -72,7 +72,7 @@ test('共享提示词不再强制丢弃范文或公共材料，不将单选字�
 })
 
 test('Prompt 导出不要求配置 AI，不调用模型，并使用平台文件导出处理取消和失败', () => {
-  const component = read('src/components/AiModelSettings.vue')
+  const component = read('src/components/settings/ManualPromptExportCard.vue')
   assert.match(component, /data-tour="prompt-export"/)
   assert.match(component, /@click='exportPrompt'/)
   const handler = component.slice(component.indexOf('async function exportPrompt'), component.indexOf('async function saveSettings'))

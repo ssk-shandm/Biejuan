@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as vue from 'vue'
+import { loadSourceModule } from './lib/ts-loader.mjs'
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8')
 test('previous/next navigation renders only in traditional presentation; exam submission stays independent', () => {
@@ -16,7 +17,7 @@ test('presentation switch hides side labels while keeping an accessible name and
   const control = read('src/components/QuizPresentationSwitch.vue')
   assert.doesNotMatch(control, /<span/)
   assert.match(control, /aria-label="桌面做题呈现：滚动 \/ 传统"/)
-  const settings = read('src/components/SettingsPage.vue')
+  const settings = read('src/components/SettingsPage.vue') + read('src/components/settings/SettingsPreferencesSection.vue')
   assert.match(settings, /presentation === 'single' \? '传统' : '滚动'/)
   assert.doesNotMatch(control + settings, /一题一页|连续滚动|滚动模式/)
   assert.match(control, /modelValue === 'single'/)
@@ -30,6 +31,7 @@ function evaluate(source, context = {}) {
   }).outputText, {
     module, exports: module.exports,
     require: name => name === 'vue' ? vue : {},
+    Map, Set,
     ...context,
   })
   return module.exports
@@ -81,24 +83,47 @@ function quiz(t) {
   let unmount
   const hooks = { ...vue, onMounted() {}, onUnmounted: callback => { unmount = callback } }
   const store = vue.reactive({ wrongEntries: [], getWrongEntriesByBank: () => [] })
-  const source = read('src/composables/useQuiz.ts').replace('// state\n', '// state\n    serializeAnswerSheet, deserializeAnswerSheet, flushSessionSave,\n')
-  const { useQuiz } = evaluate(source, {
-    require: name => {
-      if (name === 'vue') return hooks
-      if (name.endsWith('quizStore')) return { useQuizStore: () => store }
-      if (name.endsWith('useToast')) return { showToast() {} }
-      if (name.endsWith('learningPersistence')) return { persistLearningState: async () => {} }
-      return {}
-    },
-    localStorage: { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value), removeItem: key => saved.delete(key) },
-    setTimeout: () => 1, clearTimeout() {},
-    window: { removeEventListener() {}, scrollTo: (...args) => scrolls.push(args) },
+  const localStorage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value), removeItem: key => saved.delete(key) }
+  const window = { removeEventListener() {}, scrollTo: (...args) => scrolls.push(args) }
+  let requireModule
+  const loadModule = path => evaluate(read(path), {
+    require: requireModule,
+    localStorage,
+    setTimeout: () => 1,
+    clearTimeout() {},
+    window,
   })
+  requireModule = name => {
+    if (name === 'vue') return hooks
+    if (name.endsWith('quizStore')) return { useQuizStore: () => store }
+    if (name.endsWith('useToast')) return { showToast() {}, showConfirm: async () => true }
+    if (name.endsWith('learningPersistence')) return { persistLearningState: async () => {} }
+    if (name.endsWith('runtimeEnv')) return loadSourceModule('src/utils/runtimeEnv.ts', { window })
+    if (name.endsWith('storageKeys')) return loadSourceModule('src/constants/storageKeys.ts', { localStorage })
+    if (name.endsWith('markdownText')) return loadModule('src/utils/markdownText.ts')
+    if (name.endsWith('quizGrading')) return loadModule('src/utils/quizGrading.ts')
+    if (name.endsWith('quizSessionStorage')) return loadModule('src/utils/quizSessionStorage.ts')
+    if (name.endsWith('useBankCatalog')) return loadModule('src/composables/useBankCatalog.ts')
+    if (name.endsWith('useWrongImportDialog')) return loadModule('src/composables/useWrongImportDialog.ts')
+    return {}
+  }
+  const source = read('src/composables/useQuiz.ts').replace('// state\n', '// state\n    flushSessionSave,\n')
+  const { useQuiz } = evaluate(source, {
+    require: requireModule,
+    localStorage,
+    setTimeout: () => 1, clearTimeout() {},
+    window,
+  })
+  const sessionStorage = loadModule('src/utils/quizSessionStorage.ts')
   const api = scope.run(useQuiz)
   t.after(() => { unmount(); scope.stop() })
   api.currentBankFile.value = 'fixture.json'
   api.appMode.value = 'practice'
-  return { ...api, saved, scrolls }
+  return {
+    ...api, saved, scrolls,
+    serializeAnswerSheet: sessionStorage.serializeAnswerSheet,
+    deserializeAnswerSheet: sessionStorage.deserializeAnswerSheet,
+  }
 }
 
 const compound = { number: 2, type: '综合题', answer: '', subQuestions: [

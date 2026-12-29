@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
+import { loadSourceModule } from './lib/ts-loader.mjs'
 
 const require = createRequire(import.meta.url)
 const source = readFileSync(new URL('../src/composables/useLlmSettings.ts', import.meta.url), 'utf8')
@@ -13,15 +14,20 @@ const compiled = ts.transpileModule(source.replaceAll('import.meta.env.DEV', 'fa
 
 function loadModule({ fetch = globalThis.fetch, tauri = false, nativeFetch } = {}) {
   const module = { exports: {} }
+  const window = tauri ? { __TAURI_INTERNALS__: {} } : {}
   runInNewContext(compiled, {
     exports: module.exports,
     module,
-    require: name => name === '@tauri-apps/plugin-http' ? { fetch: nativeFetch } : require(name),
+    require: name => {
+      if (name === '@tauri-apps/plugin-http') return { fetch: nativeFetch }
+      if (name === '../utils/runtimeEnv') return loadSourceModule('src/utils/runtimeEnv.ts', { window })
+      return require(name)
+    },
     fetch,
     AbortController,
     DOMException,
     URL,
-    window: tauri ? { __TAURI_INTERNALS__: {} } : {},
+    window,
     sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
     localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
   }, { filename: 'useLlmSettings.cjs' })
@@ -123,7 +129,7 @@ test('三条桌面端 LLM 请求路径使用原生 HTTP 适配，Web 端保持�
   const { readFileSync } = await import('node:fs')
   const settings = readFileSync(new URL('../src/composables/useLlmSettings.ts', import.meta.url), 'utf8')
   const client = readFileSync(new URL('../src/services/llmClient.ts', import.meta.url), 'utf8')
-  const component = readFileSync(new URL('../src/components/AiModelSettings.vue', import.meta.url), 'utf8')
+  const component = readFileSync(new URL('../src/components/settings/CustomApiSection.vue', import.meta.url), 'utf8')
   assert.match(settings, /if \(!isTauriRuntime\(\)\) return fetch\(input, init\)/)
   assert.match(settings, /const response = await llmFetch\(endpoint, \{ headers \}\)/)
   assert.match(client, /const response = await llmFetch\(endpoint, \{/)

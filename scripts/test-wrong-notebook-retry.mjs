@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as pinia from 'pinia'
+import { loadSourceModule } from './lib/ts-loader.mjs'
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8')
 const bank = 'retry.json'
@@ -21,6 +22,7 @@ async function setup(t, saved = new Map()) {
   let store
   let unmount
   const scope = vue.effectScope()
+  const window = { addEventListener() {}, removeEventListener() {}, scrollTo() {}, history: { pushState() {} } }
   function evaluate(path, hooks = vue) {
     const module = { exports: {} }
     runInNewContext(ts.transpileModule(read(path), {
@@ -37,13 +39,21 @@ async function setup(t, saved = new Map()) {
         if (name.endsWith('quizStore')) return { useQuizStore: () => store }
         if (name.endsWith('learningPersistence')) return { persistLearningState: async () => {} }
         if (name.endsWith('quizData')) return evaluate('src/utils/quizData.ts')
+        if (name.endsWith('wrongNotebookStorage')) return evaluate('src/services/wrongNotebookStorage.ts', hooks)
+        if (name.endsWith('runtimeEnv')) return loadSourceModule('src/utils/runtimeEnv.ts', { window })
+        if (name.endsWith('storageKeys')) return loadSourceModule('src/constants/storageKeys.ts', { localStorage })
+        if (name.endsWith('markdownText')) return evaluate('src/utils/markdownText.ts', hooks)
+        if (name.endsWith('quizGrading')) return evaluate('src/utils/quizGrading.ts', hooks)
+        if (name.endsWith('quizSessionStorage')) return evaluate('src/utils/quizSessionStorage.ts', hooks)
+        if (name.endsWith('useBankCatalog')) return evaluate('src/composables/useBankCatalog.ts', hooks)
+        if (name.endsWith('useWrongImportDialog')) return evaluate('src/composables/useWrongImportDialog.ts', hooks)
         if (name.endsWith('fileService')) return {
           saveExportBlob: async (name, blob) => { exports.push({ name, text: await blob.text() }); return true },
         }
         return {}
       },
-      localStorage, Blob, console,
-      window: { addEventListener() {}, removeEventListener() {}, scrollTo() {}, history: { pushState() {} } },
+      localStorage, Blob, console, Map, Set,
+      window,
       document: { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} },
       setTimeout: () => 1, clearTimeout() {},
     })
@@ -163,6 +173,81 @@ test('legacy bank-wide progress migrates to only one notebook', async t => {
   assert.equal(api.answerSheet.value.size, 0)
 })
 
+test('practice mode exposes session wrong answers and failed subquestions before adding them to a notebook', async t => {
+  const api = await setup(t)
+  const fill = { number: 2, type: '填空题', question: 'Question 2', answer: '答案' }
+  const compound = { number: 3, type: '综合题', answer: '', subQuestions: [
+    { id: 1, type: '单选题', answer: 'A' }, { id: 2, type: '单选题', answer: 'A' },
+  ] }
+  api.questions.value = [question(1), fill, compound]
+  api.handleStartGame('practice', false)
+  assert.equal(api.exportableWrongCount.value, 0)
+  api.handleAnswerUpdate('B', question(1))
+  assert.equal(api.exportableWrongCount.value, 1)
+  api.handleAnswerUpdate('错误答案', fill)
+  api.handleSubmit(fill)
+  assert.equal(api.exportableWrongCount.value, 2)
+  api.handleSubSubmit(compound, 1, 'B')
+  assert.equal(api.answerSheet.value.get(3).isCorrect, null)
+  assert.equal(api.exportableWrongCount.value, 3)
+  assert.equal(api.wrongCount.value, 0)
+  assert.equal(api.store.notebooks.length, 0)
+})
+
+test('practice export unions session wrong, guessed-right and explicit active notebook questions without duplicates', async t => {
+  const api = await setup(t)
+  const nb = api.store.createNotebook('当前活跃错题本', bank)
+  api.store.addWrongEntryToNotebook(1, bank, nb.id)
+  api.store.addWrongEntryToNotebook(3, bank, nb.id)
+  const compound = { number: 4, type: '综合题', answer: '', subQuestions: [
+    { id: 1, type: '单选题', answer: 'A' }, { id: 2, type: '单选题', answer: 'A' },
+  ] }
+  api.questions.value = [question(1), question(2), question(3), compound, question(5)]
+  api.handleStartGame('practice', false)
+  api.handleAnswerUpdate('B', question(1))
+  api.handleAnswerUpdate('A', question(2))
+  api.store.addGuessedRight(2, bank)
+  api.handleSubSubmit(compound, 1, 'B')
+  assert.equal(api.exportableWrongCount.value, 4)
+  await api.exportWrongQuestions()
+  assert.equal(api.exports.length, 1)
+  assert.equal(api.exports[0].name, '当前活跃错题本_错题.json')
+  assert.deepEqual(JSON.parse(api.exports[0].text).map(q => q.number), [1, 2, 3, 4])
+  assert.equal(api.messages.at(-1), '成功导出 4 道错题！')
+})
+
+test('clearing practice progress hides and skips export even when old notebooks remain', async t => {
+  const api = await setup(t)
+  const old = api.store.createNotebook('旧错题本', bank)
+  api.store.addWrongEntryToNotebook(1, bank, old.id)
+  api.questions.value = [question(1), question(2)]
+  api.handleStartGame('practice', false)
+  api.handleAnswerUpdate('B', question(1))
+  assert.ok(api.exportableWrongCount.value > 0)
+  await api.handleClearPractice()
+  assert.equal(api.exportableWrongCount.value, 0)
+  assert.equal(api.store.notebooks.length, 1)
+  assert.equal(api.store.getEntriesByNotebook(old.id).length, 1)
+  await api.exportWrongQuestions()
+  assert.equal(api.exports.length, 0)
+  assert.equal(api.messages.at(-1), '当前没有可导出的错题！')
+})
+
+test('wrong mode export keeps exporting the active notebook', async t => {
+  const api = await setup(t)
+  const source = seed(api, [question(1), question(2)])
+  api.handleAnswerUpdate('B', question(1))
+  api.handleAnswerUpdate('A', question(2))
+  assert.equal(api.exportableWrongCount.value, 2)
+  await api.exportWrongQuestions()
+  for (let i = 0; i < 50 && (api.exports.length === 0 || api.messages.length === 0); i++) await Promise.resolve()
+  assert.equal(api.exports.length, 1)
+  assert.equal(api.exports[0].name, '第一轮错题.json')
+  assert.deepEqual(JSON.parse(api.exports[0].text).map(q => q.number), [1, 2])
+  assert.equal(api.messages.at(-1), '成功导出 2 道错题！')
+  assert.equal(api.store.getActiveNotebook(bank).id, source.id)
+})
+
 test('simplified pages remove redundant UI but retain practice, export and configuration entry points', () => {
   const manager = read('src/components/WrongNotebookManager.vue')
   assert.doesNotMatch(manager, /备份全部|恢复全部|wm-quick-start|backupAll|restoreAll/)
@@ -171,12 +256,25 @@ test('simplified pages remove redundant UI but retain practice, export and confi
   assert.doesNotMatch(read('src/components/mobile/MobileWrongNotebookView.vue'), /backupAll|restoreAll/)
   assert.match(read('src/components/QuizToolbar.vue'), /添加到新的错题本/)
   assert.match(read('src/components/mobile/MobileQuizView.vue'), /添加到新的错题本/)
-  const settings = read('src/components/SettingsPage.vue')
+  const settings = [
+    read('src/components/SettingsPage.vue'),
+    read('src/components/settings/SettingsTourSection.vue'),
+    read('src/components/settings/SettingsPreferencesSection.vue'),
+    read('src/components/settings/SettingsResourcesSection.vue'),
+    read('src/components/settings/SettingsDiagramSection.vue'),
+    read('src/components/settings/SettingsAboutSection.vue'),
+  ].join('\n')
   assert.doesNotMatch(settings, /本地数据已就绪|settings-live-dot|settings-quick-stats|selectedBankName/)
   const converter = read('src/components/AiDocumentConverter.vue')
   assert.doesNotMatch(converter, /model-summary|模型尚未配置|请先完成 AI 模型配置/)
-  assert.match(converter, /if\(!modelConfigured\.value\)return'请先在“AI 模型配置”中填写并保存模型连接。'/)
-  const model = read('src/components/AiModelSettings.vue')
+  const conversion = read('src/composables/useDocumentConversion.ts')
+  assert.match(conversion, /if \(!modelConfigured\.value\) return '请先在“AI 模型配置”中填写并保存模型连接。'/)
+  const model = [
+    read('src/components/AiModelSettings.vue'),
+    read('src/components/settings/SiliconFlowSection.vue'),
+    read('src/components/settings/CustomApiSection.vue'),
+    read('src/components/settings/ManualPromptExportCard.vue'),
+  ].join('\n')
   assert.doesNotMatch(model, /提示词与结构已就绪|framework-state/)
   assert.match(model, /测试连接/)
   assert.match(read('src/components/BankManager.vue'), /isBankSessionKey\(key, localStorage.getItem\(key\), file, notebookIds\)/)

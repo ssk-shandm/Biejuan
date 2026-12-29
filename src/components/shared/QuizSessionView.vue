@@ -26,6 +26,7 @@
             :shuffle-enabled="shuffleEnabled"
             :mode="appMode"
             :wrong-count="wrongCount"
+            :exportable-wrong-count="exportableWrongCount"
             :question-count="shuffledQuestions.length"
             :notebook-name="activeNotebookName"
             @backHome="emit('backHome')"
@@ -108,6 +109,7 @@ const props = defineProps<{
   wrongDisplayEntryIds: number[]
   shuffleEnabled: boolean
   wrongCount: number
+  exportableWrongCount: number
   activeNotebookName?: string
 }>()
 

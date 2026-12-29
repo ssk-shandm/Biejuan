@@ -7,6 +7,11 @@
         <span class='terminal-count'>{{ runtimeLogs.length }}</span>
       </div>
       <div class='terminal-actions'>
+        <div v-if='isConverting' class='terminal-running' role='status' aria-live='polite'>
+          <span class='terminal-running-dot' aria-hidden='true'></span>
+          <span class='terminal-running-label' :title='sourceName'>正在转换…<template v-if='sourceName'> {{ sourceName }}</template></span>
+          <button class='terminal-cancel' type='button' @click='cancelConversion'>取消转换</button>
+        </div>
         <button class='terminal-save' type='button' :disabled='runtimeLogs.length === 0 || isSaving' :aria-busy='isSaving' @click='handleSave'>{{ isSaving ? '打包中...' : '打包保存日志' }}</button>
         <button class='terminal-clear' type='button' :disabled='runtimeLogs.length === 0 || isSaving' @click='clearRuntimeLogs'>清空</button>
       </div>
@@ -26,8 +31,10 @@
 <script setup lang='ts'>
 import { nextTick, onMounted, ref, watch } from 'vue'
 import { useRuntimeConsole, type RuntimeLogLevel } from '../composables/useRuntimeConsole'
+import { useDocumentConversion } from '../composables/useDocumentConversion'
 
 const { runtimeLogs, clearRuntimeLogs, saveRuntimeLogs } = useRuntimeConsole()
+const { isConverting, sourceName, cancelConversion } = useDocumentConversion()
 const output = ref<HTMLElement | null>(null)
 const isSaving = ref(false)
 const exportMessage = ref('')
@@ -70,7 +77,12 @@ onMounted(async () => {
 .runtime-terminal { width: 100%; min-height: 0; flex: 1 1 auto; display: flex; box-sizing: border-box; flex-direction: column; overflow: hidden; color: #d8e2f0; background: #101722; border: 1px solid rgba(148, 163, 184, .24); border-radius: 12px; box-shadow: 0 8px 24px rgba(9, 16, 28, .12); font-family: Consolas, 'Courier New', monospace; }
 .terminal-bar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; min-height: 42px; padding: 0 14px; border-bottom: 1px solid rgba(148, 163, 184, .24); }
 .terminal-title { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 8px 0; font-size: .82rem; font-weight: 700; }
-.terminal-actions { display: flex; align-items: center; gap: 4px; }
+.terminal-actions { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.terminal-running { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 280px; margin-right: 6px; font-size: .74rem; }
+.terminal-running-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: #fbbf24; box-shadow: 0 0 0 3px rgba(251, 191, 36, .18); }
+.terminal-running-label { min-width: 0; overflow: hidden; color: #fde68a; text-overflow: ellipsis; white-space: nowrap; }
+.terminal-cancel { flex: 0 0 auto; padding: 4px 8px; border: 1px solid rgba(251, 191, 36, .45); border-radius: 5px; color: #fde68a; background: transparent; font: inherit; font-size: .7rem; cursor: pointer; }
+.terminal-cancel:hover { color: #fffbeb; border-color: rgba(251, 191, 36, .8); }
 .terminal-clear { border: 0; color: inherit; background: transparent; font: inherit; cursor: pointer; }
 .terminal-save { border: 0; padding: 6px 8px; color: #5eead4; background: transparent; font: inherit; font-size: .74rem; cursor: pointer; }
 .terminal-prompt { color: #5eead4; }
@@ -93,6 +105,8 @@ onMounted(async () => {
 .terminal-empty { color: #64748b; }
 @media (max-width: 620px) {
   .terminal-bar { padding: 0 10px; }
+  .terminal-running { max-width: 150px; }
+  .terminal-running-label { max-width: 80px; }
   .terminal-output { padding: 12px 10px 14px; }
   .terminal-line { grid-template-columns: 68px 46px minmax(0, 1fr); gap: 6px; font-size: .7rem; }
 }

@@ -97,7 +97,7 @@ test('应用默认配置启用国内加速镜像', () => {
 
 test('前端配置的每个加速域名都必须在 Rust 白名单内', () => {
   const appInfo = read('src/config/appInfo.ts')
-  const rust = read('src-tauri/src/lib.rs')
+  const rust = read('src-tauri/src/updater.rs')
 
   // 取出 UPDATE_DOWNLOAD_ACCELERATORS 数组里的所有地址
   const block = /UPDATE_DOWNLOAD_ACCELERATORS\s*=\s*\[([\s\S]*?)\]/.exec(appInfo)
@@ -128,7 +128,7 @@ test('下载逻辑会逐个尝试候选源并在失败时回退', () => {
 })
 
 test('Rust 端放行加速镜像但仍校验内嵌 GitHub 地址', () => {
-  const rust = read('src-tauri/src/lib.rs')
+  const rust = read('src-tauri/src/updater.rs')
   assert.match(rust, /accelerator_hosts/, '应包含加速镜像主机名单')
   assert.match(rust, /ghfast\.top/, '应放行 ghfast.top')
   assert.match(rust, /must embed a full https GitHub URL/, '镜像地址必须内嵌完整 GitHub 地址')

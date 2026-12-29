@@ -12,6 +12,7 @@
       :active-notebook-for-bank="activeNotebookForBank"
       :current-bank-name="currentBankName"
       :wrong-count="wrongCount"
+      :exportable-wrong-count="exportableWrongCount"
       :notebook-entry-counts="notebookEntryCounts"
       :render-error="renderError"
       :shuffled-questions="shuffledQuestions"
@@ -68,7 +69,7 @@
         <div class="import-option">
           <label><input v-model="importDialogChoice" type="radio" value="existing" /> 导入到已有错题本：</label>
           <select v-if="importDialogChoice === 'existing'" v-model="importDialogTargetNotebook" class="import-nb-select">
-            <option v-for="nb in currentBankNotebooks" :key="nb.id" :value="nb.id">{{ nb.name }} ({{ getNotebookEntryCount(nb.id) }} 题)</option>
+            <option v-for="nb in currentBankNotebooks" :key="nb.id" :value="nb.id">{{ nb.name }} ({{ notebookEntryCounts[nb.id] || 0 }} 题)</option>
           </select>
           <span v-if="importDialogChoice === 'existing' && currentBankNotebooks.length === 0" class="no-notebook-hint">当前题库还没有错题本，请先新建一个。</span>
         </div>
@@ -92,6 +93,7 @@ import LoadingView from './components/shared/LoadingView.vue'
 import { useQuiz } from './composables/useQuiz'
 import { useQuizStore } from './stores/quizStore'
 import { useWrongNotebookActions } from './composables/useWrongNotebookActions'
+import { useBankNotebooks } from './composables/useBankNotebooks'
 import { useVersion } from './composables/useVersion'
 import { useUpdatePreferences } from './composables/useUpdatePreferences'
 import { useTourState } from './composables/useTourState'
@@ -135,14 +137,14 @@ const quizStore = useQuizStore()
 const {
   isLoading, appMode, currentBankFile, availableQuestionTypes, renderError, questions,
   shuffledQuestions, answerSheet, currentQuestionIndex, totalQuestions, score,
-  wrongCount, wrongDisplayEntryIds, fileInput, shuffleEnabled,
+  wrongCount, exportableWrongCount, wrongDisplayEntryIds, fileInput, shuffleEnabled,
   handleStartGame, handleStartSpecialize, handleBankChange, handleBackToHome,
   handleAnswerUpdate, handleSubmit, handleCompoundSubmit, handleSubSubmit, handleSubAnswerUpdate,
   handleToggleShuffle, handleClearPractice, handleAddToWrongBook, handleClearWrong,
   handleJumpTo, submitExam, exportWrongQuestions, importWrongQuestions, handleFileImport,
   allBanks, refreshBanks, isRefreshingBanks,
   showImportDialog, importDialogNewNotebookName, pendingImportQuestions,
-  confirmImportToNew, confirmImportToExisting, cancelImport,
+  importDialogChoice, importDialogTargetNotebook, canConfirmImport, doConfirmImport, cancelImport,
   handleClearWrongAnswers,
 } = q
 
@@ -187,56 +189,11 @@ function handleBackToSettings() {
   }
 }
 
-// ── 导入对话框 ──
-const importDialogChoice = ref<'new' | 'existing'>('new')
-const importDialogTargetNotebook = ref<string>('')
-
-const currentBankNotebooks = computed(() => quizStore.getNotebooksByBank(currentBankFile.value))
-
-function getNotebookEntryCount(notebookId: string) {
-  return quizStore.getEntriesByNotebook(notebookId).length
-}
-
-const notebookEntryCounts = computed(() => {
-  const counts: Record<string, number> = {}
-  for (const nb of currentBankNotebooks.value) {
-    counts[nb.id] = getNotebookEntryCount(nb.id)
-  }
-  return counts
-})
-
-const canConfirmImport = computed(() => {
-  if (!pendingImportQuestions.value) return false
-  if (importDialogChoice.value === 'new') {
-    return importDialogNewNotebookName.value.trim().length > 0
-  }
-  return importDialogTargetNotebook.value.length > 0
-})
-
-function doConfirmImport() {
-  if (!canConfirmImport.value) { cancelImport(); return }
-  if (importDialogChoice.value === 'new') {
-    confirmImportToNew()
-  } else {
-    confirmImportToExisting(importDialogTargetNotebook.value)
-  }
-  importDialogChoice.value = 'new'
-  importDialogTargetNotebook.value = ''
-}
-
-/** 当前活跃错题本名称（用于 wrong 模式 Toolbar 显示） */
-const activeNotebookName = computed(() => {
-  const nb = quizStore.getActiveNotebook(currentBankFile.value)
-  return nb?.name || undefined
-})
-
-/** 当前活跃错题本 id */
-const activeNotebookForBank = computed(() => quizStore.getActiveNotebook(currentBankFile.value)?.id)
-
-/** 当前题库名称 */
-const currentBankName = computed(() => {
-  return allBanks.value.find(b => b.file === currentBankFile.value)?.name || currentBankFile.value
-})
+// ── 错题本派生状态与共享导入对话框 ──
+const {
+  currentBankNotebooks, notebookEntryCounts, activeNotebookForBank,
+  activeNotebookName, currentBankName,
+} = useBankNotebooks(currentBankFile, allBanks)
 
 const { deleteNotebookById } = useWrongNotebookActions(questions)
 
@@ -244,47 +201,8 @@ onErrorCaptured((err) => { console.error('[渲染错误]', err, err?.stack); ren
 </script>
 
 <style scoped>
-.quiz-layout { display:flex; gap:24px; width:90%; max-width:1200px; margin:20px auto; align-items:start }
-.quiz-sidebar { flex:0 0 auto; position:sticky; top:20px; max-height:calc(100vh - 40px); overflow-y:auto; border-radius:12px }
-.quiz-main-area { flex:1; max-width:800px; margin:0 auto; background-color:var(--color-bg-container); border-radius:12px; box-shadow:var(--color-shadow-container); border:1px solid var(--color-border-container); box-sizing:border-box; color:var(--color-text-primary); padding:0; contain:layout style }
 .quiz-container-loading { background-color:var(--color-bg-container); border-radius:12px; box-shadow:var(--color-shadow-container); border:1px solid var(--color-border-container); padding:40px 30px; box-sizing:border-box; width:90%; max-width:500px; margin:auto; color:var(--color-text-primary); display:flex; flex-direction:column; align-items:center; justify-content:center }
 .quiz-container-start { background-color:var(--color-bg-container); border-radius:12px; box-shadow:var(--color-shadow-container); border:1px solid var(--color-border-container); padding:40px 30px; width:90%; max-width:500px; margin:auto }
-.no-questions-text { text-align:center; color:var(--color-text-muted); padding:40px }
-.list-nav { margin-top:30px; padding-top:20px; border-top:1px solid var(--color-border-divider) }
-.submit-exam-btn { width:100%; padding:14px; font-size:1.1rem; font-weight:bold; color:var(--color-text-btn-success); background:var(--color-bg-btn-success); border:none; border-radius:8px; cursor:pointer }
-.question-list-item { margin-bottom:20px; padding-bottom:20px; border-bottom:1px solid var(--color-border-divider); scroll-margin-top:20px }
-
-/* 非窗口题目的轻量占位（只显示纯文本，无组件开销） */
-.question-placeholder {
-  padding: 16px 0;
-  color: var(--color-text-muted);
-  line-height: 1.6;
-  min-height: 60px;
-}
-.question-placeholder .placeholder-idx {
-  font-weight: 600;
-  margin-right: 8px;
-  color: var(--color-text-secondary);
-}
-.question-placeholder .placeholder-type {
-  font-size: 0.8rem;
-  background: var(--color-bg-tag);
-  color: var(--color-text-tag);
-  padding: 2px 6px;
-  border-radius: 4px;
-  margin-right: 8px;
-}
-.question-placeholder .placeholder-text {
-  display: block;
-  margin-top: 4px;
-  font-size: 0.95rem;
-  white-space: pre-wrap;
-  word-break: break-word;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-}
 
 /* 导入对话框 */
 .import-dialog-overlay {
@@ -306,15 +224,9 @@ onErrorCaptured((err) => { console.error('[渲染错误]', err, err?.stack); ren
 .import-dialog-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
 .toolbar-btn.cancel { background: var(--color-bg-input-disabled); color: var(--color-text-muted); padding: 6px 14px; font-size: 0.82rem; border: none; border-radius: 5px; cursor: pointer; }
 .no-notebook-hint { font-size: 0.8rem; color: var(--color-text-muted); margin-top: 4px; display: block; }
-.quiz-main-area > :not(.toolbar) { padding-left:30px; padding-right:30px }
-.quiz-main-area > .toolbar + * { padding-top:30px }
 :global(body) { background-color:var(--color-bg-page); color:var(--color-text-primary); margin:0; padding:0; font-family:'Helvetica Neue',Helvetica,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',Arial,sans-serif; transition:background-color .3s,color .3s }
 :global(#app) { min-height:100vh; display:flex; align-items:center; justify-content:center }
 @media (max-width:768px) {
-  .quiz-layout { flex-direction:column; width:100%; margin:0 auto; gap:12px }
-  .quiz-sidebar { position:static; max-height:none; width:100%; margin-bottom:0 }
-  .quiz-main-area { max-width:100%; margin:0; border-radius:0 }
-  .quiz-main-area > :not(.toolbar) { padding-left:16px; padding-right:16px }
   .quiz-container-loading, .quiz-container-start { width:100%; padding:24px 16px }
 }
 </style>

@@ -57,6 +57,7 @@
     :wrong-display-entry-ids="wrongDisplayEntryIds"
     :shuffle-enabled="shuffleEnabled"
     :wrong-count="wrongCount"
+    :exportable-wrong-count="exportableWrongCount"
     :active-notebook-name="activeNotebookName"
     @reset-error="emit('resetError')"
     @jump-to="emit('jumpTo', $event)"
@@ -105,6 +106,7 @@ defineProps<{
   activeNotebookForBank?: string
   currentBankName: string
   wrongCount: number
+  exportableWrongCount: number
   notebookEntryCounts: Record<string, number>
   renderError: string
   shuffledQuestions: Question[]

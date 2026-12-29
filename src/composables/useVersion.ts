@@ -8,12 +8,9 @@ import {
   UPDATE_DOWNLOAD_ACCELERATORS,
 } from '../config/appInfo'
 import { buildDownloadCandidates } from '../utils/downloadSource'
+import { isTauriRuntime } from '../utils/runtimeEnv'
 
 const GITHUB_API_URL = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`
-
-function isDesktopRuntime() {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
-}
 
 /**
  * macOS 上没有 NSIS 安装包，自动更新只能降级为「打开 Release 页手动下载 .dmg」。
@@ -54,7 +51,7 @@ export function useVersion() {
   function resolveAppVersion() {
     if (versionPromise) return versionPromise
     versionPromise = (async () => {
-      if (!isDesktopRuntime()) return
+      if (!isTauriRuntime()) return
       try {
         const { invoke } = await import('@tauri-apps/api/core')
         const desktopVersion = await invoke<string>('get_app_version')
@@ -71,7 +68,7 @@ export function useVersion() {
   /** 通过 GitHub Releases API 获取最新版本。 */
   async function checkUpdate() {
     // Web builds are deployed independently and must not compare themselves with the Windows installer release.
-    if (!isDesktopRuntime()) return
+    if (!isTauriRuntime()) return
     if (updatePromise) return updatePromise
     isUpdating.value = true
     updateInfo.value = null
@@ -135,7 +132,7 @@ export function useVersion() {
     }
     if (isDownloading.value) return
 
-    if (!isDesktopRuntime()) throw new Error('Automatic updates are supported only in the Windows desktop app')
+    if (!isTauriRuntime()) throw new Error('Automatic updates are supported only in the Windows desktop app')
 
     isDownloading.value = true
     updateError.value = ''

@@ -98,7 +98,7 @@ export function buildTourSteps(context: TourContext): TourStep[] {
       key: 'terminal',
       target: 'terminal-panel',
       title: '运行终端：查看进度和失败原因',
-      description: '开始转换后会自动进入这里。可查看分段进度、缺失答案和报错；切回「文档转换」不会中断任务，也可以在转换页取消。',
+      description: '开始转换后会自动进入这里。可查看分段进度、缺失答案和报错；离开终端或返回主页也会在后台继续转换，可随时在终端或转换页取消。',
       points: ['需要协助时可「打包保存日志」，分享前请检查是否含有不想公开的资料'],
       prepare: () => context.openSettings('runtime-terminal'),
       onlyOn: 'desktop',

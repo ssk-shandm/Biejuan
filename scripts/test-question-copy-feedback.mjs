@@ -5,9 +5,9 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as vue from 'vue'
 
-const source = readFileSync(new URL('../src/components/QuestionDisplay.vue', import.meta.url), 'utf8')
-const script = source.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]
-const compiled = ts.transpileModule(script + '\nmodule.exports = { copyState, copyLabel, isCopying, handleCopyQuestion }', {
+const componentSource = readFileSync(new URL('../src/components/question/QuestionWrongControls.vue', import.meta.url), 'utf8')
+const clipboardSource = readFileSync(new URL('../src/composables/useQuestionClipboard.ts', import.meta.url), 'utf8')
+const compiled = ts.transpileModule(clipboardSource + '\nmodule.exports = { useQuestionClipboard }', {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
 
@@ -19,29 +19,28 @@ function setup(copy = async () => {}) {
   let unmount
   let timerId = 0
   const scope = vue.effectScope()
-  scope.run(() => runInNewContext(compiled, {
-    module,
-    exports: module.exports,
-    defineProps: () => props,
-    withDefaults: value => value,
-    defineEmits: () => () => {},
-    setTimeout: (callback, delay) => {
-      timers.set(++timerId, { callback, delay })
-      return timerId
-    },
-    clearTimeout: id => timers.delete(id),
-    require: name => {
-      if (name === 'vue') return { ...vue, onBeforeUnmount: callback => { unmount = callback } }
-      if (name === '../stores/quizStore') return { useQuizStore: () => ({}) }
-      if (name === '../utils/questionClipboard') return {
-        formatQuestionForClipboard: question => `question ${question.number}`,
-        copyTextToClipboard: text => { calls.push(text); return copy(text) },
-      }
-      return {}
-    },
-  }))
+  const api = scope.run(() => {
+    runInNewContext(compiled, {
+      module,
+      exports: module.exports,
+      setTimeout: (callback, delay) => {
+        timers.set(++timerId, { callback, delay })
+        return timerId
+      },
+      clearTimeout: id => timers.delete(id),
+      require: name => {
+        if (name === 'vue') return { ...vue, onBeforeUnmount: callback => { unmount = callback } }
+        if (name === '../utils/questionClipboard') return {
+          formatQuestionForClipboard: question => `question ${question.number}`,
+          copyTextToClipboard: text => { calls.push(text); return copy(text) },
+        }
+        return {}
+      },
+    })
+    return module.exports.useQuestionClipboard(() => props)
+  })
   return {
-    ...module.exports, props, timers, calls,
+    ...api, props, timers, calls,
     dispose: () => { unmount(); scope.stop() },
   }
 }
@@ -129,17 +128,19 @@ test('unmount clears timers and ignores pending clipboard completions', async ()
 })
 
 test('copy feedback stays within the button and respects reduced motion', () => {
-  assert.match(source, /aria-live="polite"/)
-  assert.match(source, /:disabled="isCopying"/)
-  assert.match(source, /@media \(prefers-reduced-motion: reduce\)/)
-  const handler = script.match(/async function handleCopyQuestion\(\) \{[\s\S]*?(?=\nfunction addToWrong)/)[0]
+  assert.match(componentSource, /aria-live="polite"/)
+  assert.match(componentSource, /:disabled="isCopying"/)
+  assert.match(componentSource, /@media \(prefers-reduced-motion: reduce\)/)
+  const start = clipboardSource.indexOf('async function handleCopyQuestion')
+  const handler = clipboardSource.slice(start, clipboardSource.indexOf('\n  return {', start))
+  assert.ok(handler.length > 0)
   assert.doesNotMatch(handler, /showToast|showConfirm|alert\(/)
 })
 
 test('copy button reuses neighboring action-button styles', () => {
-  assert.match(source, /class="wrong-btn copy-question-btn"/)
-  assert.match(source, /<svg v-if="copyState !== 'idle'" class="copy-question-icon"/)
-  const baseStyle = source.match(/\.copy-question-btn \{([^}]+)\}/)[1]
+  assert.match(componentSource, /class="wrong-btn copy-question-btn"/)
+  assert.match(componentSource, /<svg v-if="copyState !== 'idle'" class="copy-question-icon"/)
+  const baseStyle = componentSource.match(/\.copy-question-btn \{([^}]+)\}/)[1]
   assert.match(baseStyle, /background-color: var\(--color-bg-btn-secondary\)/)
   assert.match(baseStyle, /color: var\(--color-text-btn-secondary\)/)
   assert.doesNotMatch(baseStyle, /(?:^|\n)\s*(?:padding|border|border-radius|font|font-size|font-weight):/)

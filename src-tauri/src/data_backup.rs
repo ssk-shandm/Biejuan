@@ -1,7 +1,6 @@
 use crate::{
-    development_content_root,
+    bank_commands::{development_content_root, user_content_root, writable_content_root},
     persistence::{atomic_write, DATA_LOCK},
-    user_content_root,
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
@@ -259,7 +258,7 @@ pub fn data_storage_info(app: tauri::AppHandle) -> Result<String, String> {
             .app_data_dir()
             .map_err(|e| e.to_string())?
             .display(),
-        crate::writable_content_root(&app)?.display()
+        writable_content_root(&app)?.display()
     ))
 }
 

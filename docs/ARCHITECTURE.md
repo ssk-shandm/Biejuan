@@ -43,12 +43,12 @@ useQuiz.ts ───────── 答题状态、筛选、判分、session
 
 ### 关键边界
 
-- `src/utils/questionSchema.ts`：外部 JSON 的唯一规范化入口。
-- `src/components/MarkdownContent.vue`：富文本和图表的唯一渲染入口。
-- `src/stores/quizStore.ts`：错题本持久化的唯一入口。
-- `src/composables/useQuiz.ts`：答题 session 和判分的唯一拥有者。
-- `src/services/publicBankStorage.ts`：题库清单、读取和删除权限的前端边界。
-- `src-tauri/src/lib.rs`：桌面端用户目录、开发目录和文件命令的安全边界。
+- `src/utils/questionSchema.ts`：外部题库 JSON 的唯一规范化与校验入口；`src/components/MarkdownContent.vue`：富文本与图表的唯一安全渲染入口。
+- `src/utils/runtimeEnv.ts` / `src/constants/storageKeys.ts`：运行时环境判断与持久化键名的单一真相源；`src/services/wrongNotebookStorage.ts` 负责旧版迁移、浏览器安全备份与 Tauri 串行写入，`src/stores/quizStore.ts` 仅保留响应式状态与错题本 CRUD。
+- `src/utils/quizGrading.ts` / `src/utils/quizSessionStorage.ts`：纯判分与 session 序列化/恢复工具；`src/composables/useQuiz.ts` 为薄 Facade，题库目录与导入对话框分别由 `useBankCatalog.ts`、`useWrongImportDialog.ts` 负责。
+- `src/services/publicBankStorage.ts`：题库清单、读取和删除权限的前端边界；`src/services/documentExtractor.ts` 负责本地文档提取，`src/services/questionBankValidator.ts` 负责 Schema 校验，`src/services/questionBankConverter.ts` 通过 `converter/{sourceLines,normalizer,chunker,stages}.ts` 编排转换流水线。
+- `src/components/settings/`：设置页与 AI 模型配置按分区拆分的子组件及共享样式；`src/components/question/QuestionWrongControls.vue` 与 `src/composables/useQuestionClipboard.ts` 隔离单题操作与复制状态机。
+- `src-tauri/src/lib.rs`：仅保留模块声明、`get_app_version` 与 `run()`/命令注册；`src-tauri/src/bank_commands.rs`：用户目录、开发目录、题库读写删除与路径穿越防护；`llm_config.rs`：默认配置、配置迁移与私有原子写入；`siliconflow.rs`：官网核价（禁止重定向）；`updater.rs`：更新 URL 白名单、下载与安装；`data_backup.rs` / `persistence.rs` / `public_banks.rs`：学习数据备份恢复、`DATA_LOCK` 原子写入与题库图片内联。
 - `scripts/generate-banks.mjs`：开发题库清单的生成入口。
 
 ## 3. 题库 JSON

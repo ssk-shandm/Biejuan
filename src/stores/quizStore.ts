@@ -2,95 +2,19 @@ import { ref, watch, nextTick, onScopeDispose } from 'vue'
 import { defineStore } from 'pinia'
 import type { Question, WrongQuestionEntry, WrongNotebook } from '../types'
 import { showToast } from '../composables/useToast'
-import { normalizeQuestionBank } from '../utils/questionSchema'
 import { saveExportBlob } from '../services/fileService'
-import { parseQuizNotebookData, validateQuizNotebookData, type QuizNotebookData } from '../utils/quizData'
-
-const WRONG_ENTRIES_KEY = 'wrongEntriesDB'
-const NOTEBOOKS_KEY = 'wrongNotebooksDB'
-const ACTIVE_NOTEBOOK_KEY = 'activeWrongNotebook'
-const GUESSED_KEY = 'guessedRightDB'
-
-// ── 合并持久化（单文件，像 public/subjects/ 一样） ──
-const COMBINED_FILE = 'quiz-data.json'
-const COMBINED_LOCAL_KEY = 'wrongNotebookData_v2'
-
-// Both reads and writes use the same Rust resolver, not two independent path APIs.
-const isNativeStorage = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
-
-async function readTauriFile(filename: string): Promise<string | null> {
-  if (!isNativeStorage) return null
-  const { invoke } = await import('@tauri-apps/api/core')
-  return invoke<string | null>('read_app_document', { name: filename })
-}
-
-async function writeTauriFile(filename: string, content: string): Promise<void> {
-  if (!isNativeStorage) return
-  const { invoke } = await import('@tauri-apps/api/core')
-  await invoke('write_app_document', { name: filename, content })
-}
-
-// ── 从旧版 localStorage 迁移 ──
-function migrateOldStorage() {
-  // 已有合并文档时不再触碰遗留键；迁移只提交一个 localStorage 文档。
-  if (localStorage.getItem(COMBINED_LOCAL_KEY) !== null) return
-  const oldWrongKey = 'wrongQuestionsDB'
-  const oldData = localStorage.getItem(oldWrongKey)
-  const rawEntries = localStorage.getItem(WRONG_ENTRIES_KEY)
-  const rawNotebooks = localStorage.getItem(NOTEBOOKS_KEY)
-  const rawGuessed = localStorage.getItem(GUESSED_KEY)
-  const rawActive = localStorage.getItem(ACTIVE_NOTEBOOK_KEY)
-  if ([oldData, rawEntries, rawNotebooks, rawGuessed, rawActive].every(raw => raw === null)) return
-
-  const entries: WrongQuestionEntry[] = JSON.parse(rawEntries || '[]')
-  if (!Array.isArray(entries)) throw new Error('旧版错题记录不是数组')
-  if (oldData !== null) {
-    const numbers: unknown = JSON.parse(oldData)
-    if (!Array.isArray(numbers) || numbers.some(number => !Number.isSafeInteger(number) || number <= 0)) {
-      throw new Error('旧版错题题号格式错误')
-    }
-    let id = entries.reduce((max, entry) => Math.max(max, entry.id), Date.now()) + 1
-    for (const questionNumber of numbers) {
-      entries.push({ id: id++, questionNumber, bankFile: '', addedAt: Date.now() })
-    }
-  }
-
-  const notebooks: WrongNotebook[] = JSON.parse(rawNotebooks || '[]')
-  if (!Array.isArray(notebooks)) throw new Error('旧版错题本不是数组')
-  // 给没有 notebookId 的历史条目补上默认本；保持真实 bankFile，未知来源仅用于显示名称。
-  for (const entry of entries) {
-    if (entry.notebookId) continue
-    let notebook = notebooks.find(item => item.bankFile === entry.bankFile)
-    if (!notebook) {
-      notebook = {
-        id: 'nb_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
-        name: (entry.bankFile || '(未知题库)') + ' 错题本',
-        bankFile: entry.bankFile,
-        createdAt: Date.now(),
-      }
-      notebooks.push(notebook)
-    }
-    entry.notebookId = notebook.id
-  }
-
-  const guessed: unknown = JSON.parse(rawGuessed || '[]')
-  const data = validateQuizNotebookData({
-    version: 1,
-    notebooks,
-    wrongEntries: entries,
-    activeNotebookByBank: JSON.parse(rawActive || '{}'),
-    guessedRight: Array.isArray(guessed)
-      ? guessed.map(item => typeof item === 'number' ? { questionNumber: item, bankFile: '' } : item)
-      : guessed,
-  })
-  localStorage.setItem(COMBINED_LOCAL_KEY, JSON.stringify({ ...data, savedAt: Date.now() }))
-  // 必须在目标校验、写入均成功之后移除旧题号；其他遗留键保留供排错。
-  if (oldData !== null) localStorage.removeItem(oldWrongKey)
-}
+import { parseQuizNotebookData, type QuizNotebookData } from '../utils/quizData'
+import { COMBINED_FILE, COMBINED_LOCAL_KEY } from '../constants/storageKeys'
+import {
+  cacheBrowserNotebookData,
+  createNativeWriteQueue,
+  migrateLegacyWrongNotebookStorage,
+  readTauriNotebookFile,
+} from '../services/wrongNotebookStorage'
 
 let legacyMigrationFailed = false
 try {
-  migrateOldStorage()
+  migrateLegacyWrongNotebookStorage()
 } catch (err) {
   legacyMigrationFailed = true
   console.warn('本地数据迁移失败，原有数据已保留:', err)
@@ -156,33 +80,10 @@ export const useQuizStore = defineStore('quiz', () => {
     })
   }
 
-  function cacheBrowserData(json: string) {
-    if (localStorage.getItem('exam-restore-pending')) return
-    if (browserWritesBlocked) return
-    try {
-      const old = localStorage.getItem(COMBINED_LOCAL_KEY)
-      if (old !== null) {
-        try {
-          const previous = parseQuizNotebookData(old)
-          const next = parseQuizNotebookData(json)
-          delete previous.savedAt
-          delete next.savedAt
-          if (JSON.stringify(previous) !== JSON.stringify(next)) localStorage.setItem(COMBINED_LOCAL_KEY + '.previous', old)
-        } catch {
-          localStorage.setItem(COMBINED_LOCAL_KEY + '.damaged', old)
-        }
-      }
-      localStorage.setItem(COMBINED_LOCAL_KEY, json)
-    } catch (error) {
-      console.warn('[quizStore] 浏览器写入失败:', error)
-      showToast('错题本保存失败：浏览器存储不可用或空间不足。请及时导出备份并重试。')
-    }
-  }
-
   async function loadPersistedData() {
     let recoverBrowserCopy = false
     try {
-      const raw = await readTauriFile(COMBINED_FILE)
+      const raw = await readTauriNotebookFile(COMBINED_FILE)
       if (raw !== null) {
         const native = parseQuizNotebookData(raw)
         nativeWritesBlocked = false
@@ -192,7 +93,7 @@ export const useQuizStore = defineStore('quiz', () => {
         } else {
           applyData(native)
           browserWritesBlocked = false
-          cacheBrowserData(JSON.stringify(native))
+          cacheBrowserNotebookData(JSON.stringify(native), browserWritesBlocked)
         }
       } else if (!browserWritesBlocked && initial.savedAt !== undefined) {
         recoverBrowserCopy = true
@@ -211,39 +112,24 @@ export const useQuizStore = defineStore('quiz', () => {
   const persistedDataReady = loadPersistedData()
 
   // 原生写入串行执行，失败后队列仍可接受后续重试，避免旧快照晚完成覆盖新数据。
-  let writeQueue: Promise<void> = Promise.resolve()
-  let lastWriteError: unknown = null
-  function queueNativeWrite(json: string): Promise<void> {
-    if (localStorage.getItem("exam-restore-pending")) return Promise.resolve()
-    if (nativeWritesBlocked) return Promise.resolve()
-    const write = writeQueue.then(async () => {
-      await writeTauriFile(COMBINED_FILE, json)
-      lastWriteError = null
-    })
-    writeQueue = write.catch(error => {
-      lastWriteError = error
-      console.warn('[quizStore] 本地文件写入失败:', error)
-      showToast('错题本保存失败：本地文件写入失败。浏览器副本仍可用时可导出备份，请检查权限和磁盘空间后重试。')
-    })
-    return write
-  }
+  const nativeWriteQueue = createNativeWriteQueue({ isBlocked: () => nativeWritesBlocked })
 
   let saveTimer: ReturnType<typeof setTimeout> | null = null
   function saveCombinedData(): Promise<void> {
     const json = serializeData()
-    cacheBrowserData(json)
+    cacheBrowserNotebookData(json, browserWritesBlocked)
     dirty = false
-    return queueNativeWrite(json)
+    return nativeWriteQueue.enqueue(json)
   }
   function scheduleSave() {
     if (hydrating) return
     dirty = true
     // 浏览器副本不等待原生防抖定时器，刷新/关闭前尽早保存。
-    cacheBrowserData(serializeData())
+    cacheBrowserNotebookData(serializeData(), browserWritesBlocked)
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = setTimeout(() => {
       saveTimer = null
-      void saveCombinedData().catch(() => { /* queueNativeWrite 已提示失败 */ })
+      void saveCombinedData().catch(() => { /* nativeWriteQueue 已提示失败 */ })
     }, 200)
   }
 
@@ -275,8 +161,7 @@ export const useQuizStore = defineStore('quiz', () => {
     await nextTick()
     if (saveTimer) { clearTimeout(saveTimer); saveTimer = null }
     if (dirty) await saveCombinedData()
-    await writeQueue
-    if (lastWriteError) throw lastWriteError
+    await nativeWriteQueue.flush()
   }
 
   /** 创建新笔记本 */
@@ -538,47 +423,6 @@ export const useQuizStore = defineStore('quiz', () => {
     }
   }
 
-  /** 导入错题（兼容旧接口） — 导入到当前活跃笔记本 */
-  function importWrongQuestions(file: File, bankFile: string) {
-    if (!file || file.type !== 'application/json') {
-      showToast('请选择一个有效的 JSON 文件')
-      return
-    }
-
-    const reader = new FileReader()
-    reader.onload = (e) => {
-      try {
-        const content = e.target?.result as string
-        const importedQuestions = normalizeQuestionBank(JSON.parse(content), file.name)
-
-        if (
-          !Array.isArray(importedQuestions) ||
-          importedQuestions.some((q) => typeof q.number !== 'number')
-        ) {
-          throw new Error('JSON 格式无效')
-        }
-
-        const nb = getOrCreateDefaultNotebook(bankFile)
-        let count = 0
-        for (const q of importedQuestions) {
-          wrongEntries.value.push({
-            id: nextId++,
-            questionNumber: q.number,
-            bankFile,
-            addedAt: Date.now(),
-            notebookId: nb.id,
-          })
-          count++
-        }
-        showToast(`成功导入 ${count} 道错题到「${nb.name}」！`)
-      } catch (error) {
-        console.error('导入失败:', error)
-        showToast('导入失败，文件格式可能不正确。')
-      }
-    }
-    reader.readAsText(file)
-  }
-
   // ── 全部数据备份与恢复（JSON 文件永久化） ──
 
   /** 获取备份数据中包含的总错题数量 */
@@ -647,7 +491,6 @@ export const useQuizStore = defineStore('quiz', () => {
     clearGuessedRightByBank,
     exportWrongQuestions,
     exportNotebook,
-    importWrongQuestions,
     importToNewNotebook,
     importToNotebook,
     // 备份与恢复

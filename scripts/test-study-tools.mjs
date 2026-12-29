@@ -49,6 +49,7 @@ test('markdown answer normalization accepts delimited powers without discarding 
   const { stripMarkdown } = loadTs('src/utils/markdown.ts', {
     dompurify: { sanitize: value => value },
     './math': { mathExtensions },
+    './markdownText': loadTs('src/utils/markdownText.ts'),
   })
   for (const value of ['$x^{2}$', '$$x^{2}$$', '\\(x^2\\)', '\\[x^2\\]', 'x²', 'x^2']) {
     assert.equal(stripMarkdown(value), 'x^2')
@@ -130,7 +131,7 @@ test('judgment question clipboard formatting supplies visible choices', () => {
 })
 
 test('single-question wrong-book action has no success dialog and conversion prompts preserve math', () => {
-  const component = read('src/components/QuestionDisplay.vue')
+  const component = read('src/components/question/QuestionWrongControls.vue')
   const action = component.match(/function addToWrong\(\) \{[\s\S]*?(?=\nfunction addGuessed)/)[0]
   assert.match(action, /quizStore\.addWrongEntry/)
   assert.doesNotMatch(action, /showToast|showConfirm|alert\(/)

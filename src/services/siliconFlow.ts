@@ -1,5 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { SILICONFLOW_PRICE_PAGES } from '../config/siliconFlowPricing'
+import { llmFetch } from '../composables/useLlmSettings'
 
 export const SILICONFLOW_BASE_URL = 'https://api.siliconflow.cn/v1'
 export const SILICONFLOW_API_KEYS_URL = 'https://cloud.siliconflow.cn/account/ak'
@@ -78,9 +79,16 @@ export async function prefetchNativeSiliconFlowPrice(model: string) {
 
 const unavailablePrice = '暂时无法确认硅基流动官网价格。请稍后重试；没有核实为免费的模型不会被调用。'
 
+export function normalizeSiliconFlowApiKey(raw: string): string {
+  const key = raw.trim().replace(/^Bearer\s+/i, '').trim()
+  if (key.length < 8 || key.length > 512 || !/^[!-~]+$/.test(key)) {
+    throw new Error('请粘贴在硅基流动中国站创建的完整 API Key。')
+  }
+  return key
+}
+
 async function getAvailablePricePages(apiKey: string, signal?: AbortSignal) {
-  const key = apiKey.trim()
-  if (!/^sk-[a-zA-Z0-9_-]+$/.test(key)) throw new Error('请粘贴在硅基流动中国站创建的完整 API Key。')
+  const key = normalizeSiliconFlowApiKey(apiKey)
   signal?.throwIfAborted()
   const controller = new AbortController()
   const abort = () => controller.abort()
@@ -89,7 +97,7 @@ async function getAvailablePricePages(apiKey: string, signal?: AbortSignal) {
   let response: Response
   let payload: { data?: unknown }
   try {
-    response = await fetch(`${SILICONFLOW_BASE_URL}/models?sub_type=chat`, {
+    response = await llmFetch(`${SILICONFLOW_BASE_URL}/models?sub_type=chat`, {
       headers: { Authorization: `Bearer ${key}` },
       redirect: 'error',
       cache: 'no-store',

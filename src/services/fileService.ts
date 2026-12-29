@@ -1,3 +1,5 @@
+import { isTauriRuntime } from '../utils/runtimeEnv'
+
 /** Platform-neutral file handles used by browser, Windows and Android imports. */
 export interface ImportedFile {
   name: string
@@ -108,8 +110,7 @@ export function isJsonFile(file: Pick<File, 'name' | 'type'>): boolean {
 }
 /** Save through Tauri's native picker; browser runtimes use a download link. */
 export async function saveExportBlob(name: string, blob: Blob): Promise<boolean> {
-  const isTauriRuntime = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
-  if (isTauriRuntime) {
+  if (isTauriRuntime()) {
     const { save } = await import('@tauri-apps/plugin-dialog')
     const { writeFile } = await import('@tauri-apps/plugin-fs')
     const extension = name.split('.').pop() || 'json'

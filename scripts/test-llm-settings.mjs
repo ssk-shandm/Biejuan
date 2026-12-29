@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
+import { loadSourceModule } from './lib/ts-loader.mjs'
 
 const require = createRequire(import.meta.url)
 const source = readFileSync(new URL('../src/composables/useLlmSettings.ts', import.meta.url), 'utf8')
@@ -38,11 +39,16 @@ function loadModule({ file = desktopFile(), desktop = true, session = storage(),
     }
     return { content: file.content, location: 'test-app-config/llm-config.txt' }
   }
+  const window = desktop ? { __TAURI_INTERNALS__: {} } : {}
   runInNewContext(compiled, {
     exports: module.exports,
     module,
-    require: name => name === '@tauri-apps/api/core' ? { invoke } : require(name),
-    window: desktop ? { __TAURI_INTERNALS__: {} } : {},
+    require: name => {
+      if (name === '@tauri-apps/api/core') return { invoke }
+      if (name === '../utils/runtimeEnv') return loadSourceModule('src/utils/runtimeEnv.ts', { window })
+      return require(name)
+    },
+    window,
     sessionStorage: session,
     localStorage: local,
     URL,

@@ -1,8 +1,6 @@
-export type ContentLocation = 'subjects' | 'images'
+import { isTauriRuntime } from './runtimeEnv'
 
-function isTauriRuntime(): boolean {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
-}
+export type ContentLocation = 'subjects' | 'images'
 
 function getWebContentUrl(location: ContentLocation): string {
   // Web 版只访问当前部署中随应用发布的静态资源，不依赖外部网络。

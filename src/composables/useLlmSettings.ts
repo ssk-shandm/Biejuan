@@ -1,4 +1,5 @@
 import { reactive, ref } from 'vue'
+import { isTauriRuntime } from '../utils/runtimeEnv'
 
 type ConnectionPreset = 'siliconflow-guided'
 
@@ -89,10 +90,6 @@ function defaultConfig(): LlmRuntimeConfig {
     ocr: { ...DEFAULT_LLM_OCR },
     privacy: { allowRemoteProcessing: false, confirmBeforeSending: true },
   }
-}
-
-function isTauriRuntime() {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 }
 
 export async function llmFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {

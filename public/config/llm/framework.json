@@ -8,7 +8,7 @@
   "outputSchema": "../schemas/question-bank.schema.json",
   "input": {
     "acceptedKinds": ["plain-text", "markdown", "docx-extracted-text", "pptx-extracted-text", "ocr-text"],
-    "analysis": { "maxCharacters": 120000, "maxLineCharacters": 80 },
+    "analysis": { "maxCharacters": 120000, "maxLineCharacters": 160 },
     "chunking": { "enabled": true, "maxCharacters": 6000, "outputTokenRatio": 0.6 },
     "answerMatching": { "batchSize": 80 },
     "concurrency": 4

@@ -171,6 +171,7 @@ import { useDarkMode } from '../composables/useDarkMode'
 import { useAppNavigation } from '../composables/useAppNavigation'
 import { useAndroidBackButton } from '../composables/useAndroidBackButton'
 import { useWrongNotebookActions } from '../composables/useWrongNotebookActions'
+import { useBankNotebooks } from '../composables/useBankNotebooks'
 import { showToast } from '../composables/useToast'
 import { useQuizStore } from '../stores/quizStore'
 
@@ -186,7 +187,7 @@ const {
   handleJumpTo, submitExam, importWrongQuestions, handleFileImport, handleAddToWrongBook,
   handleExternalBankFileImport,
   showImportDialog, importDialogNewNotebookName, pendingImportQuestions,
-  confirmImportToNew, confirmImportToExisting, cancelImport,
+  importDialogChoice, importDialogTargetNotebook, canConfirmImport, doConfirmImport, cancelImport,
 } = quiz
 const { screen, goHome, openSettings: navigateToSettings, openConverter: navigateToConverter, openTerminal, openWrongNotebook } = useAppNavigation(appMode, handleStartGame, handleBackToHome)
 const converterVisited = ref(false)
@@ -211,26 +212,11 @@ const {
 
 const currentQuestion = computed(() => shuffledQuestions.value[currentQuestionIndex.value])
 const modeLabel = computed(() => ({ practice: '做题练习', exam: '模拟考试', endorse: '背题模式', wrong: '错题练习', specialize: '专项练习' })[appMode.value as 'practice' | 'exam' | 'endorse' | 'wrong' | 'specialize'] || '')
-const currentBankNotebooks = computed(() => quizStore.getNotebooksByBank(currentBankFile.value))
-const activeNotebookForBank = computed(() => quizStore.getActiveNotebook(currentBankFile.value)?.id)
-const currentBankName = computed(() => allBanks.value.find((bank) => bank.file === currentBankFile.value)?.name || currentBankFile.value)
-const notebookEntryCounts = computed(() => {
-  const counts: Record<string, number> = {}
-  for (const notebook of currentBankNotebooks.value) {
-    counts[notebook.id] = quizStore.getEntriesByNotebook(notebook.id).length
-  }
-  return counts
-})
-const currentBankTotalEntryCount = computed(() => Object.values(notebookEntryCounts.value).reduce((sum, count) => sum + count, 0))
+const {
+  currentBankNotebooks, notebookEntryCounts, activeNotebookForBank,
+  currentBankName, currentBankTotalEntryCount,
+} = useBankNotebooks(currentBankFile, allBanks)
 const showAnswerSheet = ref(false)
-const importDialogChoice = ref<'new' | 'existing'>('new')
-const importDialogTargetNotebook = ref('')
-const canConfirmImport = computed(() => {
-  if (!pendingImportQuestions.value) return false
-  return importDialogChoice.value === 'new'
-    ? importDialogNewNotebookName.value.trim().length > 0
-    : importDialogTargetNotebook.value.length > 0
-})
 
 const showAiSettings = ref(false)
 
@@ -272,14 +258,6 @@ function renameNotebook(notebookId: string) {
   if (!nextName || nextName === notebook.name) return
   quizStore.renameNotebook(notebookId, nextName)
   void showToast('错题本名称已更新')
-}
-
-function doConfirmImport() {
-  if (!canConfirmImport.value) return
-  if (importDialogChoice.value === 'new') confirmImportToNew()
-  else confirmImportToExisting(importDialogTargetNotebook.value)
-  importDialogChoice.value = 'new'
-  importDialogTargetNotebook.value = ''
 }
 
 watch(screen, () => {

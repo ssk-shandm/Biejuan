@@ -9,8 +9,10 @@ test('upgrades keep the released application identity and notebook storage contr
   assert.equal(json('src-tauri/tauri.conf.json').identifier, 'com.exam.assistant')
   assert.equal(read('src/config/appInfo.ts').match(/GITHUB_REPO = '([^']+)'/)[1], 'Biejuan')
   const store = read('src/stores/quizStore.ts')
-  assert.ok(store.includes("const COMBINED_FILE = 'quiz-data.json'"))
-  assert.ok(store.includes("const COMBINED_LOCAL_KEY = 'wrongNotebookData_v2'"))
+  const storageKeys = read('src/constants/storageKeys.ts')
+  assert.ok(storageKeys.includes("export const COMBINED_FILE = 'quiz-data.json'"))
+  assert.ok(storageKeys.includes("export const COMBINED_LOCAL_KEY = 'wrongNotebookData_v2'"))
+  assert.match(store, /import \{[^}]*\bCOMBINED_FILE\b[^}]*\bCOMBINED_LOCAL_KEY\b[^}]*\} from '\.\.\/constants\/storageKeys'/)
 })
 
 test('frontend, package locks and native application share the v0.2 release version', () => {
@@ -51,7 +53,7 @@ test('document converter keeps a drop target for dragged files', () => {
 })
 
 test('native defaults use a public template instead of the writable development config', () => {
-  const source = read('src-tauri/src/lib.rs')
+  const source = read('src-tauri/src/llm_config.rs')
   assert.ok(source.includes('include_str!("../../public/config/examples/llm-user-config.example.json")'))
   assert.ok(!source.includes('include_str!("../../config/llm-config.json")'))
   const defaults = json('public/config/examples/llm-user-config.example.json')
@@ -63,7 +65,9 @@ test('native defaults use a public template instead of the writable development 
 test('native release does not bundle or read an external public directory', () => {
   const bundle = json('src-tauri/tauri.conf.json').bundle
   assert.ok(!bundle.resources || Object.keys(bundle.resources).length === 0)
-  const source = read('src-tauri/src/lib.rs')
+  const lib = read('src-tauri/src/lib.rs')
+  const source = read('src-tauri/src/bank_commands.rs')
+  assert.ok(!lib.includes('.resource_dir()'))
   assert.ok(!source.includes('.resource_dir()'))
   assert.ok(source.includes('development_content_root()'))
   assert.equal(json('package.json').scripts['test:rust'], 'cargo test --manifest-path src-tauri/Cargo.toml')

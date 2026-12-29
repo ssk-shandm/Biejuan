@@ -10,6 +10,14 @@
 
 ---
 
+## 2026-12-29 · 项目迭代 · 准备并发布 v0.2.9
+
+**改动**：
+- 版本号同步为 v0.2.9（`package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src-tauri/tauri.conf.json`、`src/config/appInfo.ts`）；新增 `docs/RELEASE_NOTES_v0.2.9.md`，更新 `README.md` 与 `docs/TAURI_GUIDE.md` 版本入口。
+- 汇总本轮已完成改动：前后端模块化重构（`useQuiz.ts`、`quizStore.ts`、`AiDocumentConverter.vue`、`questionBankConverter.ts`、`SettingsPage.vue`、`AiModelSettings.vue`、`QuestionDisplay.vue` 与 `src-tauri/src/lib.rs` 拆分，统一 `runtimeEnv.ts` / `storageKeys.ts`，清理 `wrongNotebooksApi()`、`App.vue` 死样式及 `start-test.bat`）；AI 文档转换流水线与 4+1 套 Prompt 升级；转换任务后台保活与终端取消入口；做题/专项模式「导出错题」显示条件与导出范围修复；硅基流动 API Key 规则兼容与 `llmFetch` 统一。
+
+**验证**：待本轮全量验证、Windows NSIS 打包及 macOS CI 验收完成后补记。
+
 ## 2026-12-28 · 项目迭代 · 准备并发布 v0.2.8
 
 **改动**：版本号同步为 v0.2.8（`package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src-tauri/tauri.conf.json`、`src/config/appInfo.ts`）；新增 `docs/RELEASE_NOTES_v0.2.8.md`，`README.md`、`docs/TAURI_GUIDE.md` 的版本入口指向 v0.2.8。本版汇总桌面端本地网关原生 HTTP 接入与端口作用域修复、复合题子题类型校验修复，以及工作区已有的界面切换动效和 Mermaid 文字修复。
