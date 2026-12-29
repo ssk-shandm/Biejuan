@@ -3,6 +3,7 @@ export const DATA_RESTORE_LOCK = 'exam-restore-pending'
 export const COMBINED_LOCAL_KEY = 'wrongNotebookData_v2'
 export const COMBINED_FILE = 'quiz-data.json'
 export const LAST_BANK_KEY = 'lastBank'
+export const FEEDBACK_RATE_LIMIT_KEY = 'biejuan.feedback.rate-limit.v1'
 
 export const PRACTICE_SESSION_PREFIX = 'practice_session_'
 export const WRONG_SESSION_PREFIX = 'wrong_session_'

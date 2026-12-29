@@ -45,6 +45,7 @@ test('教程每一步的锚点都在界面中真实存在', () => {
     read('src/components/BankImportPanel.vue'),
     read('src/components/BankManager.vue'),
     read('src/components/DataSafetyPanel.vue'),
+    read('src/components/settings/QuickFeedbackCard.vue'),
   ].join('\n')
 
   for (const target of targets) {
@@ -155,7 +156,7 @@ test('教程先整体后局部，首页模式从上到下，设置工具按学�
   assert.deepEqual(Array.from(steps, step => step.key), [
     'welcome', 'mode-exam', 'mode-endorse', 'mode-practice', 'mode-specialize', 'mode-wrong',
     'settings-nav', 'preferences', 'ai-model', 'custom-api', 'converter', 'terminal', 'prompt-export',
-    'resources', 'bank-import', 'bank-manage', 'backup', 'done',
+    'resources', 'bank-import', 'bank-manage', 'backup', 'feedback', 'done',
   ])
   for (const step of steps) step.prepare?.()
   assert.deepEqual(visits.slice(7, 17), [
@@ -164,6 +165,11 @@ test('教程先整体后局部，首页模式从上到下，设置工具按学�
   assert.match(steps.find(step => step.key === 'prompt-export').points.join(''), /自动分段.*流式.*截断/)
   assert.match(steps.find(step => step.key === 'bank-manage').points.join(''), /无法撤销/)
   assert.match(steps.find(step => step.key === 'backup').points.join(''), /不包含 AI 配置/)
+  assert.equal(steps.at(-2).key, 'feedback')
+  assert.equal(steps.at(-2).target, 'quick-feedback')
+  assert.equal(steps.at(-1).key, 'done')
+  assert.equal(visits.at(-2), 'tour')
+  assert.equal(visits.at(-1), 'home')
 })
 
 test('切换时保留上一张卡片位置，目标就绪后提交步骤并提供平滑过渡', () => {

@@ -1,9 +1,21 @@
 export const APP_NAME = '别卷'
-export const APP_VERSION_FALLBACK = '0.2.9'
+export const APP_VERSION_FALLBACK = '0.2.10'
 export const GITHUB_OWNER = 'ssk-shandm'
 export const GITHUB_REPO = 'Biejuan'
 export const REPOSITORY_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}`
 export const RELEASES_URL = `${REPOSITORY_URL}/releases/latest`
+export const ISSUES_NEW_URL = `${REPOSITORY_URL}/issues/new`
+export const DEFAULT_FEEDBACK_ENDPOINT = 'https://ssk-shandm.pages.dev/api/biejuan-feedback'
+/** 在线反馈中继地址；显式设为空字符串时界面降级为 GitHub 预填或复制反馈内容。 */
+export const FEEDBACK_ENDPOINT: string = (import.meta.env?.VITE_FEEDBACK_ENDPOINT ?? DEFAULT_FEEDBACK_ENDPOINT).trim()
+export const FEEDBACK_CLIENT_LIMITS = {
+  minIntervalMs: 10 * 60 * 1000,
+  maxPerDay: 3,
+  minTitleLength: 4,
+  maxTitleLength: 80,
+  minBodyLength: 10,
+  maxBodyLength: 2000,
+}
 export const LICENSE_NAME = 'MIT License'
 export const LICENSE_URL = `${REPOSITORY_URL}/blob/main/LICENSE`
 export const COPYRIGHT_LINE = 'Copyright © 2026 ssk-shandm'

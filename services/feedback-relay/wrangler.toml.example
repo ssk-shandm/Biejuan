@@ -1,0 +1,21 @@
+# 复制为 wrangler.toml 后填写自己的 KV 命名空间 id。
+name = "biejuan-feedback"
+main = "worker.mjs"
+compatibility_date = "2026-01-01"
+
+[[kv_namespaces]]
+binding = "FEEDBACK_KV"
+id = "your-kv-namespace-id"
+
+[vars]
+# 留空或用 * 表示允许任意来源（桌面端与 Web 端都可提交）
+ALLOWED_ORIGINS = "*"
+# PoW 难度（前导 0 的个数），默认 4
+POW_DIFFICULTY = "4"
+# 发件人，默认 onboarding@resend.dev；绑定自有域名后可改为自己的地址
+FEEDBACK_FROM = "onboarding@resend.dev"
+
+# 以下三项请用 `wrangler secret put NAME` 配置，不要写进仓库：
+# RESEND_API_KEY
+# FEEDBACK_TO
+# CHALLENGE_SECRET

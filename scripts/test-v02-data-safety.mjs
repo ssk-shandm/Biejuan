@@ -44,7 +44,7 @@ function harness({ native = false, values = {}, files = [], publicBanks = [], fe
     const file = resolve(path)
     if (cache.has(file)) return cache.get(file)
     const module = { exports: {} }; cache.set(file, module.exports)
-    const source = readFileSync(file, 'utf8')
+    const source = readFileSync(file, 'utf8').replaceAll('import.meta.env', '({})')
     runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
       module, exports: module.exports, console, Blob, TextEncoder, TextDecoder, btoa, atob,
       crypto: webcrypto, indexedDB: factory, localStorage: storage,

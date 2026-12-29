@@ -148,10 +148,22 @@ export function buildTourSteps(context: TourContext): TourStep[] {
       onlyOn: 'desktop',
     },
     {
+      key: 'feedback',
+      target: 'quick-feedback',
+      title: '遇到问题或有建议？在这里反馈',
+      description: '在「设置 → 新手教程」下方填写标题和描述，就可以直接提交问题或建议，无需 GitHub 账号；也可以打开 GitHub 预填模板或复制反馈内容。',
+      points: [
+        '默认只发送你填写的内容；勾选后可附带脱敏的版本信息和最近 30 条运行日志',
+        '反馈不包含题库内容和 API 密钥；未配置在线反馈中继时，仍可通过 GitHub 或复制内容提交',
+      ],
+      prepare: () => context.openSettings('tour'),
+      onlyOn: 'desktop',
+    },
+    {
       key: 'done',
       title: '可以开始学习了',
       description: '已有题库就直接选模式练习；需要整理资料时，可用文档转换，或导出 Prompt 交给聊天 AI，再把 JSON 导入题库资源。',
-      points: ['需要时，可在「设置 → 新手教程」重新查看'],
+      points: ['需要时，可在「设置 → 新手教程」重新查看', '遇到问题或有建议，可在「设置 → 新手教程」下方快速提交反馈（无需 GitHub 账号）'],
       prepare: () => context.goHome(),
     },
   ]
